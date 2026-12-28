@@ -1,7 +1,9 @@
 """Who is in the room, and the readiness of the local user."""
+import time
+
 from syncplay import utils
 from syncplay.messages import getMessage
-from syncplay.ui.room import logic, theme
+from syncplay.ui.room import logic, theme, winapi
 from syncplay.vendor.Qt import QtCore, QtGui, QtWidgets
 from syncplay.vendor.Qt.QtCore import Qt
 
@@ -31,6 +33,20 @@ def matchText(person):
 
 
 class PersonDelegate(QtWidgets.QStyledItemDelegate):
+    def __init__(self, view):
+        super(PersonDelegate, self).__init__(view)
+        # Started by drawing text which scrolls, so it stops by itself if there is none or nobody can see it
+        self._scrollTimer = QtCore.QTimer(self)
+        self._scrollTimer.setSingleShot(True)
+        self._scrollTimer.timeout.connect(view.viewport().update)
+
+    def _scroll(self, distance):
+        position, change = logic.scrollPosition(time.monotonic(), distance)
+        delay = int(change * 1000) + 1
+        if not self._scrollTimer.isActive() or self._scrollTimer.remainingTime() > delay:
+            self._scrollTimer.start(delay)
+        return position
+
     def sizeHint(self, option, index):
         return QtCore.QSize(120, ROW_HEIGHT)
 
@@ -47,13 +63,19 @@ class PersonDelegate(QtWidgets.QStyledItemDelegate):
         bold.setWeight(QtGui.QFont.DemiBold)
         lineHeight = rect.height() // 2
 
-        def draw(text, colour, usedFont, line, alignment=Qt.AlignLeft, reserved=0):
+        def draw(text, colour, usedFont, line, alignment=Qt.AlignLeft, reserved=0, scrolls=False):
             metrics = QtGui.QFontMetrics(usedFont)
             painter.setFont(usedFont)
             painter.setPen(QtGui.QColor(colour))
             area = QtCore.QRect(rect.left(), rect.top() + line * lineHeight, rect.width() - reserved, lineHeight)
-            painter.drawText(area, alignment | Qt.AlignVCenter, metrics.elidedText(text, Qt.ElideRight, area.width()))
-            return metrics.horizontalAdvance(text) + 12
+            width = metrics.horizontalAdvance(text)
+            if scrolls and width > area.width() > 0 and winapi.showsAnimations():
+                painter.setClipRect(area, Qt.IntersectClip)
+                area.setLeft(area.left() - self._scroll(width - area.width()))
+                painter.drawText(area, alignment | Qt.AlignVCenter | Qt.TextDontClip, text)
+            else:
+                painter.drawText(area, alignment | Qt.AlignVCenter, metrics.elidedText(text, Qt.ElideRight, area.width()))
+            return width + 12
 
         # Right-hand side first, as it is short and must not be cut off
         used = 0
@@ -71,7 +93,7 @@ class PersonDelegate(QtWidgets.QStyledItemDelegate):
         details = [text for text in (matchText(person), person.file["name"] if person.file else "") if text]
         draw(
             " \u00b7 ".join(details), theme.LEVELS[logic.APART] if person.match == logic.MISMATCH and not person.isSelf else theme.SUBTLE,
-            font, 1, reserved=usedBelow)
+            font, 1, reserved=usedBelow, scrolls=True)  # Last, as this limits where can be drawn
         painter.restore()
 
 

@@ -30,6 +30,20 @@ def formatOffset(offset):
     return ("+" if offset > 0 else "-") + text
 
 
+SCROLL_SPEED, SCROLL_PAUSE = 30.0, 2.0  # Pixels per second, and seconds at either end
+
+
+def scrollPosition(now, distance):
+    """For text which is too long by the distance: (pixels it is moved to the left, seconds until that changes)"""
+    end = SCROLL_PAUSE + distance / SCROLL_SPEED
+    now %= end + SCROLL_PAUSE
+    if now < SCROLL_PAUSE:
+        return 0, SCROLL_PAUSE - now
+    if now < end:
+        return int((now - SCROLL_PAUSE) * SCROLL_SPEED), 1 / SCROLL_SPEED
+    return distance, end + SCROLL_PAUSE - now
+
+
 # Comparing files. The functions in utils treat hidden details as equal, which is right for not
 # raising false alarms, but must not be presented as a match.
 
@@ -84,7 +98,7 @@ def readyButtonState(connected, supported, hasFile, isReady):
 class OverlayVisibility(object):
     """How visible the overlay is: held after an event, then faded until entirely gone.
 
-    Being paused, typing and needing to reconnect each keep it visible. Being disabled beats everything.
+    Being paused, typing, needing to reconnect, an open menu and the list of shortcuts each keep it visible. Being disabled beats everything.
     """
     def __init__(self, enabled=True, hold=constants.OVERLAY_HOLD_TIME, fade=constants.OVERLAY_FADE_TIME):
         self.enabled = enabled
@@ -152,6 +166,7 @@ DEFAULT_HOTKEYS = {
     "reconnect": "Alt+R",
     "toggleReady": "Alt+Y",
     "toggleWindow": "Alt+S",
+    "toggleShortcuts": "Alt+K",
 }
 
 # Used by Windows itself, which does not always stop programs from taking them

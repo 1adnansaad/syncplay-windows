@@ -93,7 +93,8 @@ class VLCClientFactory(ReconnectingClientFactory):
             self._playerController.drop()
         else:
             self.vlcHasResponded = True
-            self._playerController.drop(getMessage("vlc-failed-connection").format(constants.VLC_MIN_VERSION))
+            self._playerController._client.ui.showErrorMessage(getMessage("vlc-failed-connection").format(constants.VLC_MIN_VERSION), True)
+            self._playerController.drop()
 
     def closeVLC(self):
         self._playerController._vlcclosed.set()
@@ -433,7 +434,9 @@ class VlcPlayer(BasePlayer):
         self._pausedAsk.set()
         if dropErrorMessage:
             self.reactor.callFromThread(self._client.ui.showErrorMessage, dropErrorMessage, True)
-        self.reactor.callFromThread(self._client.stop, False,)
+            self.reactor.callFromThread(self._client.stop, False,)
+        else:
+            self.reactor.callFromThread(self._client.playerStopped, self)
 
 
     class __Listener():
@@ -498,11 +501,10 @@ class VlcPlayer(BasePlayer):
                 self.__playerController.vlcDataPath = "/usr/lib/syncplay/resources"
             else:
                 self.__playerController.vlcDataPath = utils.findWorkingDir() + "\\resources"
-            self.__playerController.SLAVE_ARGS.append(
+            call.extend(self.__playerController.SLAVE_ARGS)
+            call.append(
                 '--lua-config=syncplay={{modulepath=\"{}\",port=\"{}\"}}'.format(
                     self.__playerController.vlcModulePath, str(self.__playerController.vlcport)))
-
-            call.extend(self.__playerController.SLAVE_ARGS)
             if args:
                 for arg in args:
                     if "=" in arg and "\"" in arg:

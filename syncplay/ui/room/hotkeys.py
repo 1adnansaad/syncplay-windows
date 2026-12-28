@@ -32,6 +32,9 @@ class Hotkeys(QtWidgets.QWidget):
             if enabled and logic.parseHotkey(text) and action not in duplicates}
         self.refresh()
 
+    def working(self):
+        return [action for action in self._hotkeys if action not in self.conflicts]
+
     def setPlayerProcesses(self, processes):
         self._playerProcesses = processes
         self.refresh()

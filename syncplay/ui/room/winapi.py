@@ -238,6 +238,13 @@ def isHighContrast():
     return bool(data.dwFlags & 1)
 
 
+def showsAnimations():
+    """Whether "Animation effects" are on in the accessibility settings of Windows."""
+    enabled = wintypes.BOOL(True)
+    user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(enabled), 0)  # SPI_GETCLIENTAREAANIMATION
+    return bool(enabled.value)
+
+
 def updateFrame(hwnd):
     """Makes Windows ask again how much of the window is frame."""
     user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | 0x20)

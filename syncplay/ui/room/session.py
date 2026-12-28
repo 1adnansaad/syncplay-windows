@@ -108,6 +108,23 @@ class RoomSession(QtCore.QObject):
                 self.client.getOffsetOfUser(user.username) if user.file else None))
         return people
 
+    def addPersonActions(self, menu, username):
+        """What the menus of the lobby and the overlay have in common."""
+        person = next((person for person in self.participants() if person.name == username and not person.isSelf), None)
+        if person is None:
+            return
+
+        def add(text, play):
+            action = menu.addAction(getMessage(text).format(username.replace("&", "&&")))
+            action.triggered.connect(lambda: self.client.syncToUser(username, play))
+            action.setEnabled(person.offset is not None and self.canControl())
+        add("room-sync-to", False)
+        add("room-sync-to-and-play", True)
+        reason = "room-operators-only" if not self.canControl() else None if person.offset is not None else \
+            "room-offset-unavailable" if self.supports("userPositions") or not self.isConnected() else "room-offset-no-server-support"
+        if reason:
+            menu.addAction(getMessage(reason)).setEnabled(False)
+
     def supports(self, feature):
         return bool(self.client and self.client.serverFeatures.get(feature))
 
@@ -128,6 +145,10 @@ class RoomSession(QtCore.QObject):
         self.countdownChanged.emit()
 
     # Playback
+
+    def playerName(self):
+        name = os.path.splitext(os.path.basename(self.client.getConfig()["playerPath"] or ""))[0]
+        return "VLC" if name.lower().startswith("vlc") else name
 
     def hasFile(self):
         return bool(self.client and self.client.userlist.currentUser.file)

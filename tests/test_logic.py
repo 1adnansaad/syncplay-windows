@@ -52,6 +52,12 @@ class ReadyButtonTest(unittest.TestCase):
         self.assertEqual(logic.READY_ON, logic.readyButtonState(True, True, True, True))
 
 
+class ScrollTest(unittest.TestCase):
+    def test_pauses_at_both_ends(self):
+        for now, position, change in ((0, 0, 2), (1.5, 0, 0.5), (3, 30, 1 / 30), (4, 60, 2), (5.5, 60, 0.5), (6, 0, 2)):
+            self.assertEqual((position, change), logic.scrollPosition(now, 60), now)
+
+
 class OverlayTest(unittest.TestCase):
     def setUp(self):
         self.overlay = logic.OverlayVisibility(hold=3, fade=2)

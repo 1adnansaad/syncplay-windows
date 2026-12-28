@@ -13,7 +13,7 @@ if sys.platform != "win32":
 
 from tests.harness import Client, Server, advance, mediaFile, reset
 from syncplay import constants
-from syncplay.vendor.Qt import QtCore, QtGui, QtWidgets
+from syncplay.vendor.Qt import IsPySide6, QtCore, QtGui, QtWidgets
 from syncplay.vendor.Qt.QtCore import Qt
 
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -23,6 +23,9 @@ from syncplay.messages import getMessage
 from syncplay.ui.ConfigurationGetter import ConfigurationGetter
 from syncplay.ui.room import explorer, logic, window
 from syncplay.ui.room.settings import RoomSettings
+
+
+LONG = " ".join(str(number) for number in range(1000, 1040)) + ".mkv"  # Looks different wherever it is
 
 
 class WindowTest(unittest.TestCase):
@@ -237,6 +240,32 @@ class WindowTest(unittest.TestCase):
             self.assertFalse(overlay.chat.isVisible() or overlay.entry.isVisible())
             left, top, width, height = places[overlay._handles[0]]
             self.assertEqual((1920 - 20, 20), (left + width, top))
+            self.assertIn("room", overlay.title.text())
+            self.assertIn(getMessage("room-connected"), overlay.title.text())
+            self.assertTrue(overlay.people.isHidden())  # Nobody else
+            Client("other", self.server, file=mediaFile("one.mkv"))
+            self.settle(2)
+            self.assertFalse(overlay.people.isHidden())
+            self.assertEqual(1, overlay.people.text().count("<tr>"))
+            self.assertIn("other", overlay.people.text())
+            # The hint, and the list of shortcuts it leads to
+            self.assertEqual((20, 20), places[overlay._handles[4]][:2])
+            hintSize = places[overlay._handles[4]][2:]
+            self.assertIn("Alt+K", overlay.shortcutList.text())
+            self.assertNotIn("Alt+O", overlay.shortcutList.text())
+            w._hotkeyPressed("toggleShortcuts")
+            self.assertIn("Alt+O", overlay.shortcutList.text())
+            self.assertGreater(places[overlay._handles[4]][3], hintSize[1] * 3)
+            w._hotkeyPressed("toggleShortcuts")
+            self.assertEqual(hintSize, places[overlay._handles[4]][2:])
+            w._hotkeyPressed("toggleShortcuts")
+            w._applySettings({"hotkeys": {"toggleShortcuts": "", "reconnect": "Alt+J"}})
+            self.assertFalse(overlay.shortcuts.isVisible() or overlay.visibility.isStayingWhile("shortcuts"))
+            w._applySettings({"hotkeys": {}})
+            self.assertTrue(overlay.shortcuts.isVisible())
+            w._hotkeyPressed("toggleReady")
+            self.assertIn(getMessage("room-user-ready"), overlay.message.text())
+            w.session.history().clear()
             # The chat box is there without any messages, but does not take the focus
             state["fullscreen"] = True
             self.settle()
@@ -254,6 +283,76 @@ class WindowTest(unittest.TestCase):
             state["fullscreen"] = False
             self.settle()
             self.assertFalse(overlay.entry.isVisible())
+
+    def test_closed_player(self):
+        client, w = self.join("a", file=mediaFile("one.mkv"))
+        self.assertTrue(w.playback.launch.isHidden())
+        w.hide()
+        client.client.playerStopped(client.player)
+        self.assertFalse(w.isHidden())
+        self.assertTrue(w.playback.controls.isHidden())
+        self.assertTrue(w.playback.launch.isEnabled() and not w.playback.launch.isHidden())
+        with mock.patch.dict(w.config, playerPath="C:\\VideoLAN\\vlc.exe"):
+            w.playback.refresh()
+            self.assertEqual(getMessage("room-launch-player").format("VLC"), w.playback.launch.text())
+        self.settle(2)
+        w.playback.launch.click()
+        self.assertFalse(w.playback.launch.isEnabled())
+        self.settle(3)
+        self.assertTrue(w.playback.launch.isHidden() and not w.playback.controls.isHidden())
+        self.assertEqual("one.mkv", client.user.file["name"])
+
+    def test_syncing_from_the_menus(self):
+        client, w = self.join("a", file=mediaFile("one.mkv"))
+        other = Client("b", self.server)
+        Client("c & d", self.server)
+        self.settle(3)
+        other.client.loadLocalFile(mediaFile("one.mkv"))
+        self.settle(3)
+        chosen = []
+        client.client.syncToUser = lambda *args: chosen.append(args)
+
+        def actions(name):
+            menu = QtWidgets.QMenu()
+            w.addPersonActions(menu, name)
+            return menu, menu.actions()
+        menu, own = actions("a")
+        self.assertEqual([], own)
+        menu, known = actions("b")
+        self.assertEqual([True, True], [action.isEnabled() for action in known])
+        for action in known:
+            action.trigger()
+        self.assertEqual([("b", False), ("b", True)], chosen)
+        menu, unknown = actions("c & d")
+        self.assertEqual([False] * 3, [action.isEnabled() for action in unknown])
+        # On top of the player, found by where the click was
+        overlay = w.overlay
+        overlay._updateStatus(0)
+        width, height = overlay.status.sizeFor(300)
+        overlay.status.resize(width, height)
+        overlay.status.column.activate()
+        self.patch("syncplay.ui.room.winapi.activate", lambda hwnd: True)
+        self.patch("syncplay.ui.room.winapi.windowProcess", lambda hwnd: os.getpid())
+        for row, name in enumerate(("b", "c && d")):
+            overlay._openPersonMenu(QtCore.QPoint(5, int(overlay.people.height() * (row + 0.5) / 2)))
+            self.assertEqual(getMessage("room-sync-to").format(name), overlay._menu.actions()[0].text())
+            self.assertTrue(overlay.visibility.isStayingWhile("menu"))
+            overlay._menu.close()
+            self.assertFalse(overlay.visibility.isStayingWhile("menu"))
+
+    def test_long_file_names_scroll(self):
+        for name, animations, scrolls in (("one.mkv", True, False), (LONG, True, True), (LONG, False, False)):
+            with mock.patch("syncplay.ui.room.winapi.showsAnimations", lambda: animations):
+                client, w = self.join("a", file=mediaFile(name))
+                timer = w.lobby.people.itemDelegate()._scrollTimer
+                timer.stop()
+                with mock.patch("syncplay.ui.room.lobby.time.monotonic", lambda: 0):
+                    start = w.lobby.people.grab().toImage()
+                self.assertEqual(scrolls, timer.isActive())
+                if IsPySide6:  # Qt 5 has no fonts without a screen
+                    with mock.patch("syncplay.ui.room.lobby.time.monotonic", lambda: 4):
+                        self.assertEqual(scrolls, w.lobby.people.grab().toImage() != start)
+                w.close()
 
     def test_messages_from_other_threads(self):
         client, w = self.join("a")

@@ -703,6 +703,11 @@ en = {
     "room-seek": "Position",
     "room-volume": "Volume",
     "room-nothing-loaded": "Nothing loaded",
+    "room-player-closed": "{} is closed. You are still in the room.",  # Name of the player
+    "room-player-starting": "Starting {}\u2026",  # Name of the player
+    "room-launch-player": "Launch {}",  # Name of the player
+    "room-sync-to": "Sync to {}",  # Username
+    "room-sync-to-and-play": "Sync to {} and play",  # Username
     "room-holding": "Paused just for you. Press Play to join the room.",
     "room-operators-only": "Only room operators can control playback in this room.",
 
@@ -739,6 +744,8 @@ en = {
     "room-chat-history": "Chat history",
 
     "room-overlay-chat-placeholder": "Enter to send, Esc to close",
+    "room-shortcuts-show": "Show keyboard shortcuts",
+    "room-shortcuts-hide": "Hide keyboard shortcuts",
     "room-tray-show": "Show or hide Syncplay",
 
     "room-settings-overlay": "Overlay",
@@ -762,5 +769,6 @@ en = {
     "room-hotkey-overlayChat": "Chat on top of the player",
     "room-hotkey-reconnect": "Reconnect now",
     "room-hotkey-toggleReady": "Ready or not ready",
-    "room-hotkey-toggleWindow": "Show or hide this window",
+    "room-hotkey-toggleWindow": "Show or hide the Syncplay window",
+    "room-hotkey-toggleShortcuts": "List the shortcuts in the overlay",
 }

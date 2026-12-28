@@ -170,6 +170,9 @@ class SyncplayClient(object):
         else:
             self.__getUserlistOnLogon = False
         self._playerClass = playerClass
+        self.playerIsClosed = False  # Only with a room window, which stays open without a player
+        self._closedPlayerFile = None  # To open when the player is launched again
+        self._playerLaunchTime = 0
         self._config = config
 
         self._running = False
@@ -250,10 +253,96 @@ class SyncplayClient(object):
 
     def initPlayer(self, player):
         self._player = player
+        self.playerIsClosed = False
+        if self._localLoad:
+            self._localLoad.phaseSince = time.time()  # Starting the player does not count
         if not self._player.alertOSDSupported:
             constants.OSD_WARNING_MESSAGE_DURATION = constants.NO_ALERT_OSD_WARNING_DURATION
-        self.scheduleAskPlayer()
+        if self._askPlayerTimer is None:
+            self.scheduleAskPlayer()
         self.__playerReady.callback(player)
+        self.ui.playerChanged()
+
+    def _runPlayer(self, filePath):
+        self.playerIsClosed = False
+        self._playerLaunchTime = time.time()
+        reactor.callLater(0.1, self._startPlayer, filePath)
+        if self.hasRoomUI:
+            reactor.callLater(constants.PLAYER_LAUNCH_TIMEOUT, self._checkPlayerLaunch)
+        self.ui.playerChanged()
+
+    def _startPlayer(self, filePath):
+        try:
+            self._playerClass.run(self, self._config['playerPath'], filePath, list(self._config['playerArgs']))
+        except Exception as e:
+            if not self.hasRoomUI:
+                raise
+            self.ui.showErrorMessage(getMessage("media-player-error").format(e))
+            self.playerStopped(None)
+
+    def _checkPlayerLaunch(self):
+        if self._player is None and time.time() - self._playerLaunchTime >= constants.PLAYER_LAUNCH_TIMEOUT:
+            self.playerStopped(None)
+
+    def playerStopped(self, player):
+        """Called by players once they are gone. Ends Syncplay, unless there is a window for the room."""
+        if not self.hasRoomUI:
+            self.stop(False)
+            return
+        if not self._running or self.playerIsClosed or self._player not in (None, player):
+            return
+        currentFile = self.userlist.currentUser.file
+        if self._localLoad:
+            self._closedPlayerFile = self._localLoad.path
+        elif currentFile:
+            self._closedPlayerFile = currentFile["path"]
+        self.stopAutoplayCountdown()
+        if currentFile and self.isLoggedIn():
+            if not self._isDetachedFromRoom() and not self._globalPaused and self.userlist.currentUser.canControl() \
+                    and self.userlist.areYouAloneInRoom():  # Nobody is left to watch, so keep the place
+                position = self.getPlayerPosition()
+                self._recordRoomState(position, True)
+                self._protocol.sendState(position, True, False, None, True)
+            if self.serverFeatures.get("readiness"):
+                self.changeReadyState(False, manuallyInitiated=False)
+        self._player = None
+        self.playerIsClosed = True
+        self.__playerReady = defer.Deferred()
+        if self.isLoggedIn():
+            self.addPlayerReadyCallback(lambda x: self.sendFeaturesToPlayer())
+        self.playlist.addedChangeListCallback = False
+        self._localLoad = self._pendingRestorePosition = self._lastPlayerUpdate = self.behindFirstDetected = None
+        self._playerPosition, self._playerPaused, self._speedChanged = 0.0, True, False
+        self.userlist.currentUser.file = None  # From here on like before the first file, so nothing is told to the room
+        self.ui.playerChanged()
+        self.ui.userListChange()
+
+    def launchPlayer(self):
+        """Start the player again after it was closed. It goes to where the room is, with the file it had."""
+        path = self._closedPlayerFile
+        if not self.playerIsClosed or not self._running:
+            return
+        if path and not utils.isURL(path) and not os.path.isfile(path):
+            self.ui.showErrorMessage(getMessage("local-file-missing-error").format(path))
+            path = None
+        if path:
+            self._localLoad = LocalLoad(path, followsRoom=True)
+            filename = path if utils.isURL(path) else os.path.basename(path)
+            if self.playlist.isCurrentItem(filename):
+                self.playlist.queuedIndexFilename = filename  # Expected, so not a reason to start it from the beginning
+            else:
+                self._independentFilePath = path  # Must not take the others to a different item
+        self._runPlayer(path or "")
+
+    def syncToUser(self, username, play=False):
+        """Go to the position of somebody else. As with any seek, the room follows."""
+        position = self.userPositions.getPosition(username)
+        if position is None or self.playerIsNotReady():
+            self.ui.showErrorMessage(getMessage("room-offset-unavailable"))
+            return
+        self.setPosition(position)
+        if play:
+            self.setPaused(False)
 
     def addPlayerReadyCallback(self, lambdaToCall):
         self.__playerReady.addCallback(lambdaToCall)
@@ -375,7 +464,7 @@ class SyncplayClient(object):
 
     def loadLocalFile(self, path):
         """Open a file paused in the player, for this user only."""
-        if self.playerIsNotReady():
+        if self.playerIsNotReady() and not self.playerIsClosed:
             self.ui.showErrorMessage(getMessage("player-not-ready-error"))
             return False
         if not os.path.isfile(path):
@@ -393,6 +482,9 @@ class SyncplayClient(object):
         self._resetSpeed()
         self.playlist.openedFile()
         self.playlist.queuedIndexFilename = None
+        if self.playerIsClosed:
+            self._runPlayer(path)
+            return True
         self._player.setPaused(True)
         self._player.openFile(path)
         if alreadyOpen:  # The player will not report a change of file
@@ -839,6 +931,8 @@ class SyncplayClient(object):
             self.userlist.currentUser.file["duration"] = self._playerPosition
 
     def updateFile(self, filename, duration, path):
+        if self.playerIsClosed:
+            return  # Late news
         self.lastUpdatedFileTime = time.time()
         newPath = ""
         if utils.isURL(path):
@@ -956,6 +1050,14 @@ class SyncplayClient(object):
             self.playlist.loadPlaylistFromFile(filePath, resetPosition)
             return
 
+        if self.playerIsClosed:
+            self._closedPlayerFile = filePath
+            if fromUser:
+                self.launchPlayer()
+            return
+        if self.playerIsNotReady():
+            self.ui.showErrorMessage(getMessage("player-not-ready-error"))
+            return
         isFirstFile = self.hasRoomUI and not self.userlist.currentUser.file
         self._localLoad = LocalLoad(filePath, followsRoom=True) if isFirstFile else None
         self._independentFilePath = None
@@ -1217,8 +1319,7 @@ class SyncplayClient(object):
                 filePath = ""
             if self.hasRoomUI and filePath:
                 self._localLoad = LocalLoad(filePath, followsRoom=True)
-            reactor.callLater(0.1, self._playerClass.run, self, self._config['playerPath'], filePath, self._config['playerArgs'], )
-            self._playerClass = None
+            self._runPlayer(filePath)
         self.protocolFactory = SyncClientFactory(self)
         if '[' in host:
             host = host.strip('[]')
@@ -2111,6 +2212,9 @@ class UiManager(object):
     def fileChanged(self):
         self._callHook("fileChanged")
 
+    def playerChanged(self):
+        self._callHook("playerChanged")
+
     def getUIMode(self):
         return self.__ui.uiMode
 
@@ -2336,7 +2440,7 @@ class SyncplayPlaylist():
         if username is None and not self._client.sharedPlaylistIsEnabled():
             return
         self._lastPlaylistIndexChange = time.time()
-        if self._client.playerIsNotReady():
+        if self._client.playerIsNotReady() and not self._client.playerIsClosed:
             if not self.addedChangeListCallback:
                 self.addedChangeListCallback = True
                 self._client.addPlayerReadyCallback(lambda x: self.changeToPlaylistIndex(index, username, resetPosition))
@@ -2411,7 +2515,7 @@ class SyncplayPlaylist():
                 self._client.prepareToChangeToNewPlaylistItemAndRewind()
 
         self._lastPlaylistIndexChange = time.time()
-        if self._client.playerIsNotReady():
+        if self._client.playerIsNotReady() and not self._client.playerIsClosed:
             self._client.addPlayerReadyCallback(lambda x: self.switchToNewPlaylistIndex(index, resetPosition))
             return
 

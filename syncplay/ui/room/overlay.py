@@ -5,6 +5,7 @@ other programs cover it just like they cover the player. Where it is only depend
 moves when the player is resized or leaves fullscreen. The player does not own the surfaces, since that
 would tie the input of both processes together and let a hanging player freeze Syncplay.
 """
+import os
 import time
 from ctypes import wintypes
 
@@ -151,10 +152,13 @@ class Overlay(QtCore.QObject):
         self._shownStatus = self._shownChat = None
         self._wasPaused = None
 
-        self.status = Surface(WIDTH)
-        self.title = self.status.text(bold=True)
-        self.connection = self.status.text()
+        self.status = Surface(WIDTH, interactive=True)  # For the menu of the people
+        self.title = self.status.text()
         self.people = self.status.text()
+        self.people.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.people.customContextMenuRequested.connect(self._openPersonMenu)
+        self._listedPeople = []
+        self._menu = None
         self.message = self.status.text()
         self.actions = Surface(WIDTH, interactive=True)
         self.reconnectButton = QtWidgets.QPushButton(getMessage("room-reconnect-now"))
@@ -169,7 +173,11 @@ class Overlay(QtCore.QObject):
         self.input.submitted.connect(self._send)
         self.input.dismissed.connect(lambda: self.closeChat())
         self.entry.column.addWidget(self.input)
-        self.surfaces = (self.status, self.actions, self.chat, self.entry)
+        self.shortcuts = Surface(WIDTH)
+        self.shortcutList = self.shortcuts.text()
+        self.shortcutList.setWordWrap(False)  # As wide as it needs to be
+        self._shortcuts = {}
+        self.surfaces = (self.status, self.actions, self.chat, self.entry, self.shortcuts)
         self._handles = tuple(int(surface.winId()) for surface in self.surfaces)
 
         self._fadeTimer = QtCore.QTimer(self)
@@ -193,6 +201,30 @@ class Overlay(QtCore.QObject):
             if not enabled:
                 self.closeChat()
         self._show()
+
+    def setShortcuts(self, shortcuts):
+        """Action to hotkey, only those which work."""
+        self._shortcuts = shortcuts
+        if "toggleShortcuts" not in shortcuts:  # Nothing left to close the list with
+            self.visibility.stayWhile("shortcuts", False, time.monotonic())
+        self._updateShortcuts()
+        self._show()
+
+    def toggleShortcuts(self):
+        if self.visibility.enabled:
+            self.visibility.stayWhile("shortcuts", not self.visibility.isStayingWhile("shortcuts"), time.monotonic())
+            self._updateShortcuts()
+            self._show()
+
+    def _updateShortcuts(self):
+        isOpen = self.visibility.isStayingWhile("shortcuts")
+        rows = [(self._shortcuts.get("toggleShortcuts", ""), getMessage("room-shortcuts-hide" if isOpen else "room-shortcuts-show"))]
+        if isOpen:
+            rows += [(keys, getMessage("room-hotkey-" + action)) for action, keys in self._shortcuts.items() if action != "toggleShortcuts"]
+        self.shortcutList.setText("<table>{}</table>".format("".join(
+            "<tr><td style=\"padding-right:12px\">{}</td><td>{}</td></tr>".format(
+                coloured(keys, theme.OVERLAY_ACCENT, bold=True), coloured(text, theme.TEXT_ON_VIDEO)) for keys, text in rows)))
+        self.shortcuts.preferredWidth = self.shortcuts.column.sizeHint().width()
 
     def reveal(self):
         self.visibility.reveal(time.monotonic())
@@ -262,6 +294,8 @@ class Overlay(QtCore.QObject):
     def _tick(self):
         self._findPlayer()
         now = time.monotonic()
+        if self._menu and self._menu.isVisible() and winapi.windowProcess(winapi.foregroundWindow()) != os.getpid():
+            self._menu.close()
         paused = self.session.hasFile() and self.session.isPaused()
         self.visibility.stayWhile("paused", paused, now)
         self.visibility.stayWhile("reconnecting", self.session.needsReconnecting(), now)
@@ -284,6 +318,30 @@ class Overlay(QtCore.QObject):
             ("room-overlay-chat-placeholder" if self.visibility.isStayingWhile("typing") else "room-chat-placeholder")
             if self.session.canChat() else
             "room-chat-disabled" if self.session.isConnected() else "room-chat-offline"))
+
+    # The menu of somebody in the list
+
+    def _openPersonMenu(self, position):
+        row = position.y() * self.people.text().count("<tr>") // max(self.people.height(), 1)  # All are equally high
+        if not 0 <= row < len(self._listedPeople):
+            return
+        menu = QtWidgets.QMenu()
+        menu.setWindowFlag(Qt.WindowStaysOnTopHint)  # Above a player in fullscreen
+        self.session.addPersonActions(menu, self._listedPeople[row])
+        if menu.isEmpty():
+            return
+        self._menu = menu
+        menu.aboutToHide.connect(self._menuClosed)
+        self.visibility.stayWhile("menu", True, time.monotonic())
+        self._show()
+        menu.popup(self.people.mapToGlobal(position))
+        winapi.activate(int(menu.winId()))  # For the keyboard, and to notice clicks somewhere else
+
+    def _menuClosed(self):
+        self.visibility.stayWhile("menu", False, time.monotonic())
+        if self.playerWindow and winapi.windowProcess(winapi.foregroundWindow()) == os.getpid():
+            winapi.activate(self.playerWindow)
+        self._show()
 
     # Following the player
 
@@ -362,39 +420,29 @@ class Overlay(QtCore.QObject):
         session = self.session
         if self._message and now > self._message[1]:
             self._message = None
-        people = []
-        for person in session.participants():
-            if person.isSelf:
-                offset, level = getMessage("room-you"), theme.TEXT_ON_VIDEO
-            else:
-                offset, level = logic.formatOffset(person.offset), theme.OVERLAY_LEVELS[logic.offsetLevel(person.offset)]
-            people.append((
-                person.name, offset, level, "\u2713 " if person.ready and person.file else ""))
-        roomOffset = None
-        if session.isConnected() and not session.supports("userPositions"):
-            roomOffset = session.client.getOffsetFromRoom()
+        people = [
+            (person.name, logic.formatOffset(person.offset), theme.OVERLAY_LEVELS[logic.offsetLevel(person.offset)],
+             "\u2713 " if person.ready and person.file else "")
+            for person in session.participants() if not person.isSelf]
         message = getMessage("room-countdown").format(session.countdown) if session.countdown is not None \
             else self._message[0] if self._message else ""
-        shown = (session.client.getRoom(), session.isConnected(), session.connectionText(), people, message, logic.formatOffset(roomOffset))
+        shown = (session.client.getRoom(), session.isConnected(), session.connectionText(), people, message)
         if shown == self._shownStatus:
             return
         self._shownStatus = shown
-        self.title.setText(coloured(session.client.getRoom(), theme.TEXT_ON_VIDEO, bold=True))
-        self.connection.setText(coloured(
-            ("\u25cf " if session.isConnected() else "\u25cb ") + session.connectionText(),
-            theme.OVERLAY_LEVELS[logic.IN_SYNC if session.isConnected() else logic.CLOSE]))
+        self.title.setText("<table width=\"100%\"><tr><td>{}</td><td align=\"right\">{}</td></tr></table>".format(
+            coloured(self._shorten(session.client.getRoom()), theme.TEXT_ON_VIDEO, bold=True), coloured(
+                ("\u25cf\u00a0" if session.isConnected() else "\u25cb\u00a0") + session.connectionText(),
+                theme.OVERLAY_LEVELS[logic.IN_SYNC if session.isConnected() else logic.CLOSE])))
+        self._listedPeople = [person[0] for person in people[:MAX_PEOPLE]]
         rows = [
             "<tr><td>{}</td><td width=\"70\" align=\"right\">{}</td></tr>".format(
                 coloured(ready + self._shorten(name), logic.usernameColour(name, True)), coloured(offset, colour, bold=True))
             for name, offset, colour, ready in people[:MAX_PEOPLE]]
-        if roomOffset is not None:
-            rows.append("<tr><td colspan=\"2\">{}</td></tr>".format(coloured(
-                getMessage("room-offset-room").format(logic.formatOffset(roomOffset)),
-                theme.OVERLAY_LEVELS[logic.offsetLevel(roomOffset)])))
         if len(people) > MAX_PEOPLE:
             rows.append("<tr><td colspan=\"2\">{}</td></tr>".format(coloured("+{}".format(len(people) - MAX_PEOPLE), "#bdbdbd")))
         self.people.setText("<table width=\"100%\">{}</table>".format("".join(rows)))
-        self.people.setVisible(session.isConnected())
+        self.people.setVisible(session.isConnected() and bool(people))
         self.message.setText(coloured(message, theme.TEXT_ON_VIDEO))
         self.message.setVisible(bool(message))
 
@@ -421,7 +469,7 @@ class Overlay(QtCore.QObject):
         above = below = None
         for surface, shown in (
                 (self.status, True), (self.actions, self.session.needsReconnecting()),
-                (self.entry, showInput), (self.chat, bool(self._shownChat))):
+                (self.entry, showInput), (self.chat, bool(self._shownChat)), (self.shortcuts, "toggleShortcuts" in self._shortcuts)):
             if not shown:
                 if surface.isVisible():
                     surface.hide()
@@ -430,7 +478,9 @@ class Overlay(QtCore.QObject):
             margin = int(MARGIN * scale)
             surfaceWidth, surfaceHeight = (int(size * scale + 0.99) for size in surface.sizeFor(
                 min(surface.preferredWidth, int((width - 2 * margin) / scale))))
-            if surface in (self.status, self.actions):
+            if surface is self.shortcuts:
+                left, top = x + margin, y + margin
+            elif surface in (self.status, self.actions):
                 left = x + width - surfaceWidth - margin
                 top = (y + margin) if above is None else above
                 above = top + surfaceHeight + margin // 3
@@ -450,6 +500,8 @@ class Overlay(QtCore.QObject):
     def stop(self):
         self._fadeTimer.stop()
         self._removeHooks()
+        if self._menu:
+            self._menu.close()
         QtWidgets.QApplication.instance().focusWindowChanged.disconnect(self._focusChanged)
         self.visibility.setEnabled(False, 0)
         self.visibility.stayWhile("typing", False, 0)  # A check whether it still has the focus may be on its way

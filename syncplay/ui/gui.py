@@ -984,6 +984,8 @@ class MainWindow(QtWidgets.QMainWindow):
         while item.parent().row() != -1:
             item = item.parent()
         roomToJoin = item.sibling(item.row(), 0).data()
+        if isUserRow and roomToJoin == self._syncplayClient.getRoom():
+            self.addPersonActions(menu, username)
         if roomToJoin != self._syncplayClient.getRoom():
             menu.addAction(getMessage("joinroom-menu-label").format(roomToJoin), lambda: self.joinRoom(roomToJoin))
         elif username and filename and filename != getMessage("nofile-note"):
@@ -1018,6 +1020,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 addSetUserAsNotReadyText = getMessage("setasready-menu-label").format(shortUsername)
                 menu.addAction(QtGui.QPixmap(resourcespath + "tick.png"), addSetUserAsNotReadyText, lambda: self._syncplayClient.setOthersReadiness(username, True))
         menu.exec_(self.listTreeView.viewport().mapToGlobal(position))
+
+    def addPersonActions(self, menu, username):
+        """For interfaces which can do more with somebody in the same room."""
 
     def updateListGeometry(self):
         try:
@@ -1252,7 +1257,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @needsClient
     def browseMediapath(self):
-        if self._syncplayClient._player.customOpenDialog == True:
+        if self._syncplayClient._player and self._syncplayClient._player.customOpenDialog == True:
             self._syncplayClient._player.openCustomOpenDialog()
             return
 
@@ -1281,7 +1286,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @needsClient
     def OpenAddFilesToPlaylistDialog(self):
-        if self._syncplayClient._player.customOpenDialog == True:
+        if self._syncplayClient._player and self._syncplayClient._player.customOpenDialog == True:
             self._syncplayClient._player.openCustomOpenDialog()
             return
 

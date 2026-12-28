@@ -27,6 +27,142 @@ class RoomTestCase(unittest.TestCase):
             self.assertFalse(c.player.paused)
 
 
+class ClosedPlayerTest(RoomTestCase):
+    def close(self, c):
+        c.client.playerStopped(c.player)
+        c.client.playerStopped(c.player)  # Some players tell it more than once
+        c.sent.clear()
+        advance(2)
+
+    def test_room_goes_on_and_launching_goes_to_it(self):
+        a, b = self.join("a", "b")
+        for c in (a, b):
+            c.client.loadLocalFile(mediaFile("one.mkv"))
+        advance(3)
+        self.startPlaying(a, b)
+        a.sent.clear()
+        self.close(a)
+        self.assertTrue(a.client.playerIsClosed and a.client.isLoggedIn())
+        self.assertFalse(a.ui.dropped or a.user.isReady() or b.player.paused)
+        advance(5)
+        self.assertIsNone(b.client.getOffsetOfUser("a"))
+        a.client.launchPlayer()
+        advance(6)
+        self.assertEqual("one.mkv", a.user.file["name"])
+        self.assertFalse(a.player.paused or b.player.paused)
+        self.assertAlmostEqual(b.player.now(), a.player.now(), delta=1)
+        self.assertGreater(b.player.now(), 105)
+        self.assertEqual([], a.roomChanges())
+        a.player.userSetPaused(True)  # Back in control
+        advance(2)
+        self.assertTrue(b.player.paused)
+
+    def test_alone_keeps_the_place(self):
+        a = self.join("a")
+        a.client.loadLocalFile(mediaFile("one.mkv"))
+        advance(3)
+        self.startPlaying(a)
+        a.client.playerStopped(a.player)
+        advance(60)
+        a.client.launchPlayer()
+        advance(6)
+        self.assertTrue(a.player.paused)
+        self.assertAlmostEqual(103, a.player.now(), delta=1.5)
+
+    def test_playlist_goes_on_without_a_player(self):
+        a, b = self.join("a", "b")
+        names = "one.mkv", "two.mkv"
+        for c in (a, b):
+            c.client.fileSwitch.findFilepath = lambda name, highPriority=False: mediaFile(name)
+        b.client.playlist.changePlaylist(list(names))
+        advance(3)
+        for closedAt, index in ((0, 1), (1, None)):
+            self.assertEqual(names[closedAt], a.user.file["name"])
+            self.close(a)
+            if index is not None:
+                b.client.changeToPlaylistIndex(index)
+                advance(3)
+            position = b.player.now()
+            a.client.launchPlayer()
+            advance(6)
+            self.assertEqual(names[1], a.user.file["name"])
+            self.assertEqual([], a.roomChanges())
+            self.assertEqual(names[1], b.user.file["name"])
+            self.assertEqual(position, b.player.now())
+            b.player.userSeek(300)
+            advance(3)
+            self.assertAlmostEqual(300, a.player.now(), delta=1)
+
+    def test_opening_a_file_launches_the_player(self):
+        a, b = self.join("a", "b")
+        for c in (a, b):
+            c.client.loadLocalFile(mediaFile("one.mkv"))
+        advance(3)
+        self.startPlaying(a, b)
+        self.close(a)
+        self.assertTrue(a.client.loadLocalFile(mediaFile("two.mkv")))
+        advance(6)
+        self.assertEqual("two.mkv", a.user.file["name"])
+        self.assertTrue(a.player.paused and a.client.isHoldingLocalFile())
+        self.close(a)
+        a.client.openFile(mediaFile("one.mkv"), fromUser=True)
+        advance(6)
+        self.assertEqual("one.mkv", a.user.file["name"])
+        self.assertEqual([], a.roomChanges())
+        self.assertFalse(b.player.paused)
+
+    def test_player_which_does_not_start(self):
+        a = self.join("a")
+        a.client.playerStopped(a.player)
+        with mock.patch.object(Player, "run", side_effect=OSError("missing")):
+            a.client.launchPlayer()
+            advance(1)
+            self.assertTrue(a.client.playerIsClosed)
+        with mock.patch.object(Player, "run"):
+            a.client.launchPlayer()
+            advance(1)
+            self.assertFalse(a.client.playerIsClosed)
+            advance(constants.PLAYER_LAUNCH_TIMEOUT)
+            self.assertTrue(a.client.playerIsClosed)
+        a.client.launchPlayer()
+        advance(constants.PLAYER_LAUNCH_TIMEOUT + 5)
+        self.assertFalse(a.client.playerIsClosed or a.client.playerIsNotReady())
+
+    def test_other_interfaces_still_close(self):
+        a = self.join("a", roomUI=False)
+        a.client.playerStopped(a.player)
+        self.assertTrue(a.ui.dropped)
+
+
+class SyncToUserTest(RoomTestCase):
+    def test_position_and_play(self):
+        a, b = self.join("a", "b", rewindOnDesync=False, slowOnDesync=False, fastforwardOnDesync=False)
+        for c in (a, b):
+            c.client.loadLocalFile(mediaFile("one.mkv"))
+        advance(3)
+        a.client.syncToUser("nobody")
+        self.assertTrue(a.ui.errors)
+        self.startPlaying(a, b)
+        b.player._set(b.player.now() + 8.0, False)
+        b.client._playerPosition += 8.0  # Got ahead gradually, i.e. did not seek
+        advance(3)
+        self.assertAlmostEqual(8, a.client.getOffsetOfUser("b"), delta=0.3)
+        a.client.syncToUser("b")
+        advance(2)
+        self.assertGreater(a.player.now(), 113)
+        self.assertAlmostEqual(a.player.now(), b.player.now(), delta=0.5)
+        a.player.userSetPaused(True)
+        advance(2)
+        for c in (a, b):
+            c.client.changeReadyState(True)
+        advance(1)
+        self.assertTrue(a.player.paused and b.player.paused)
+        a.client.syncToUser("b", play=True)
+        advance(2)
+        self.assertFalse(a.player.paused or b.player.paused)
+        self.assertAlmostEqual(a.player.now(), b.player.now(), delta=0.5)
+
+
 class LocalLoadTest(RoomTestCase):
     def test_starting_with_a_file_follows_the_room(self):
         a = self.join("a")

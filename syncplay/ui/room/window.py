@@ -261,14 +261,14 @@ class RoomWindow(MainWindow):
         self.session.start(client)
         super(RoomWindow, self).addClient(client)
         self.overlay = Overlay(self.session, self.config)
-        self.overlay.attachmentChanged.connect(self._playerChanged)
+        self.overlay.attachmentChanged.connect(self._playerWindowChanged)
         QtCore.QTimer.singleShot(PLAYER_WAIT, self._stopWaiting)
         self._configureHotkeys()
         self._starting = False
         self._updateHeader()
         self.session.changed.emit()
 
-    def _playerChanged(self):
+    def _playerWindowChanged(self):
         self.hotkeys.setPlayerProcesses(self.overlay.playerProcesses)
         if self.overlay.playerWindow:
             self._stopWaiting()
@@ -287,6 +287,14 @@ class RoomWindow(MainWindow):
 
     def fileChanged(self):
         self.session.changed.emit()
+
+    def playerChanged(self):
+        self.session.changed.emit()
+        if self.session.client and self.session.client.playerIsClosed and (not self.isVisible() or self.isMinimized()):
+            self._bringBack()  # Otherwise there is nothing left to see of Syncplay
+
+    def addPersonActions(self, menu, username):
+        self.session.addPersonActions(menu, username)
 
     def showUserList(self, currentUser, rooms):
         super(RoomWindow, self).showUserList(currentUser, rooms)
@@ -399,9 +407,12 @@ class RoomWindow(MainWindow):
         self.hotkeys.configure(self.config["hotkeysEnabled"], self.config["hotkeysEverywhere"], hotkeys)
         text = hotkeys["toggleWindow"] if self.config["hotkeysEnabled"] else ""
         self.trayIcon.setToolTip("Syncplay" + (" ({})".format(text) if text else ""))
+        self.overlay.setShortcuts({action: hotkeys[action] for action in self.hotkeys.working()})
 
     def _showHotkeyConflicts(self):
         hotkeys = logic.effectiveHotkeys(self.config["hotkeys"])
+        if self.overlay:
+            self.overlay.setShortcuts({action: hotkeys[action] for action in self.hotkeys.working()})
         for action in self.hotkeys.conflicts:
             self.showErrorMessage("{}: {}".format(hotkeys[action], getMessage("room-hotkey-conflict")))
 
@@ -418,7 +429,12 @@ class RoomWindow(MainWindow):
             if not self.session.isConnected():
                 self.session.reconnect()
         elif action == "toggleReady":
+            state = self.session.readyState()
             self.session.toggleReady()
+            if state in (logic.READY_ON, logic.READY_OFF):  # The overlay only lists the others
+                self.overlay.showMessage(getMessage("room-user-not-ready" if state == logic.READY_ON else "room-user-ready"), 3)
+        elif action == "toggleShortcuts":
+            self.overlay.toggleShortcuts()
         elif action == "toggleWindow":
             self.toggleWindow()
 
@@ -443,10 +459,14 @@ class RoomWindow(MainWindow):
             else:  # Otherwise there might be no way back
                 self.showMinimized()
         else:
-            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
-            self.show()
-            self.raise_()
-            self.activateWindow()
+            self._bringBack()
+
+    def _bringBack(self):
+        self._waitingForPlayer = False
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
 
     # Saved layout, and the end
 

@@ -129,6 +129,7 @@ USER_POSITION_EXPIRY = 5.0  # Secs - samples older than this are treated as unav
 USER_POSITION_MAX = 10000000  # Secs - anything above this is rejected as invalid
 
 # Files loaded with SyncplayClient.loadLocalFile (i.e. without affecting the room)
+PLAYER_LAUNCH_TIMEOUT = 30.0  # Secs - how long a player may take to start before it can be launched again
 LOCAL_LOAD_TIMEOUT = 20.0  # Secs - how long to wait for the player to report the new file
 LOCAL_LOAD_SETTLE_TIME = 1.0  # Secs - how long the player must have been paused before an unpause counts as the user's
 LOCAL_CATCH_UP_TIMEOUT = 5.0  # Secs - how long the player gets to seek to the room position

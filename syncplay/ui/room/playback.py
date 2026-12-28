@@ -26,7 +26,12 @@ class PlaybackPanel(QtWidgets.QWidget):
         self.volume.setRange(0, 100)
         self.volume.setFixedWidth(80)
         theme.describe(self.volume, getMessage("room-volume"))
-        row = QtWidgets.QHBoxLayout()
+        self.launch = QtWidgets.QPushButton()
+        self.launch.setObjectName("primary")
+        self.launch.clicked.connect(lambda: self.session.client.launchPlayer())
+        self.controls = QtWidgets.QWidget()
+        row = QtWidgets.QHBoxLayout(self.controls)
+        row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
         for widget in (self.previous, self.play, self.next, self.elapsed):
             row.addWidget(widget)
@@ -37,7 +42,8 @@ class PlaybackPanel(QtWidgets.QWidget):
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(4)
         layout.addWidget(self.title)
-        layout.addLayout(row)
+        layout.addWidget(self.controls)
+        layout.addWidget(self.launch)
         self.previous.clicked.connect(lambda: self._changeIndex(-1))
         self.next.clicked.connect(lambda: self._changeIndex(1))
         self.play.clicked.connect(self._togglePause)
@@ -81,6 +87,15 @@ class PlaybackPanel(QtWidgets.QWidget):
 
     def refresh(self):
         session = self.session
+        hasPlayer = not session.client or not session.client.playerIsNotReady()
+        self.controls.setVisible(hasPlayer)
+        self.launch.setVisible(not hasPlayer)
+        if not hasPlayer:
+            isClosed, name = session.client.playerIsClosed, session.playerName()
+            self.title.setText(getMessage("room-player-closed").format(name) if isClosed else "")
+            self.launch.setText(getMessage("room-launch-player" if isClosed else "room-player-starting").format(name))
+            self.launch.setEnabled(isClosed)
+            return
         hasFile = session.hasFile()
         holding = bool(session.client) and session.client.isHoldingLocalFile()
         paused = not hasFile or session.isPaused()
