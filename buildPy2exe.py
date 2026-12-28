@@ -17,6 +17,7 @@ import sys
 
 from glob import glob
 import os
+import shutil
 import subprocess
 from string import Template
 
@@ -96,10 +97,13 @@ def get_nsis_path():
         else:
             raise Exception("You must install NSIS 3 or later.")
     except WindowsError:
-        return bin_name
+        return shutil.which(bin_name) or bin_name
 
 NSIS_COMPILE = get_nsis_path()
 
+CREATE_INSTALLER = "--no-installer" not in sys.argv
+if not CREATE_INSTALLER:
+    sys.argv.remove("--no-installer")
 OUT_DIR = "syncplay_v{}".format(syncplay.version)
 SETUP_SCRIPT_PATH = "syncplay_setup.nsi"
 DEFAULT_INSTALL_DIR = "$PROGRAMFILES64\\Syncplay" if sys.maxsize > 2**32 else "$PROGRAMFILES\\Syncplay"
@@ -685,8 +689,14 @@ def pruneUnneededLibraries():
         for p in Path(libDir).glob(filename):
             p.unlink()
 
+def copyRuntime():
+    """Next to the programs, as not every PC has the Visual C++ runtime installed."""
+    package = os.path.dirname(BuildQtCore.__file__)
+    for name in ('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll'):
+        if os.path.isfile(os.path.join(package, name)):
+            shutil.copy(os.path.join(package, name), OUT_DIR)
+
 def copyQtPlugins(paths):
-    import shutil
     if QT_BINDING == 'PySide6':
         basePath = BuildQtCore.QLibraryInfo.path(BuildQtCore.QLibraryInfo.PluginsPath)
     else:
@@ -708,6 +718,9 @@ class build_installer(py2exe):
         pruneUnneededLibraries()
         print('*** copying qt plugins ***')
         copyQtPlugins(qt_plugins)
+        copyRuntime()
+        if not CREATE_INSTALLER:
+            return
         script = NSISScript()
         script.create()
         print("*** compiling the NSIS setup script ***")

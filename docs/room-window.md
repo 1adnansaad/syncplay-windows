@@ -71,8 +71,16 @@ to clients which know the feature. Samples expire after 5 seconds. No file names
 ## To do
 
 - Try the overlay, loading paused and chat with mpv, mpv.net and MPC-HC/BE. Add the volume for mpv.
-- Build and try the installer (`buildPy2exe.py` needs NSIS for it; the build on GitHub has it).
 - Translate the new texts. Other languages show them in English.
+
+## Building
+
+Double-click one of these in the main folder. The first time needs an internet connection and takes a few minutes longer.
+Nothing is installed; Python and NSIS are kept in `build\tools`. The result is put in `dist`.
+
+- **`Build Portable.bat`** makes a zip. Unpack it anywhere, such as a USB stick, and start `Syncplay.exe`. The settings are
+  kept in the same folder. It runs on 64-bit Windows 10 and 11 without installing anything but a player.
+- **`Build Setup.bat`** makes the installer.
 
 ## Tests
 
