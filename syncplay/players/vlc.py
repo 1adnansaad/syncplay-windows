@@ -308,6 +308,8 @@ class VlcPlayer(BasePlayer):
                     value = value.replace("file://", "")
                     if not os.path.isfile(value):
                         value = value.lstrip("/")
+                    if isWindows():
+                        value = os.path.normpath(value)  # VLC cannot be launched with a file like "C:/file"
                 elif utils.isURL(value):
                     value = urllib.parse.unquote(value)
                     # value = value.decode('utf-8')
