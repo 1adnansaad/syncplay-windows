@@ -205,6 +205,12 @@ class ConfigDialog(QtWidgets.QDialog):
             for i, savedPlayer in enumerate(savedPlayers):
                 savedPlayers[i] = self.safenormcaseandpath(savedPlayer)
         playerpathlist = list(set(playerpathlist + savedPlayers))
+        if isWindows():
+            from syncplay.ui.video_handlers import video_players
+            paths = video_players(PlayerFactory()) + playerpathlist
+            playerpathlist = list({os.path.normcase(path): path for path in paths}.values())
+            # Preserve an explicitly configured player, otherwise prefer VLC.
+            playerpathlist.sort(key=lambda path: os.path.basename(path).lower() != "vlc.exe")
         settings.endGroup()
         foundpath = ""
 
