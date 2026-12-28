@@ -79,6 +79,8 @@ class Hotkeys(QtWidgets.QWidget):
             if details.message == winapi.WM_HOTKEY and details.wParam in self._registered:
                 # Not from here, as this is in the middle of Qt handling a message
                 action = self._registered[details.wParam]
+                if self._hotkeys[action][0] & winapi.MOD_ALT:
+                    winapi.keepMenuClosed()
                 QtCore.QTimer.singleShot(0, lambda: self.pressed.emit(action))
                 return True, 0
         return False, 0

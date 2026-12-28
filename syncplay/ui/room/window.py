@@ -22,6 +22,7 @@ from syncplay.vendor.Qt import QtCore, QtGui, QtWidgets
 from syncplay.vendor.Qt.QtCore import Qt, QSettings
 
 COMPACT_WIDTH = 820
+PLAYER_WAIT = 10000  # Milliseconds after which this window no longer waits for the one of the player
 BANNER_TIME = 20000  # Milliseconds. Messages stay in the log
 ONLY_LOGGED = "vlc-initial-warning", "startTLS-not-supported-server"  # General remarks which come up every time
 
@@ -53,6 +54,7 @@ class RoomWindow(MainWindow):
         self.session = RoomSession()
         self.overlay = None
         self._starting = True
+        self._waitingForPlayer = True  # Its window comes first
         self._stopped = False
         QtWidgets.QApplication.instance().setStyleSheet(theme.styleSheet())
         super(RoomWindow, self).__init__(passedBar)
@@ -69,6 +71,17 @@ class RoomWindow(MainWindow):
         self._updateHeader()
         from twisted.internet import reactor  # Later than this module, so that the Qt reactor is installed by then
         reactor.addSystemEventTrigger("before", "shutdown", self._shutDown)
+
+    def show(self):
+        if not self._waitingForPlayer:
+            super(RoomWindow, self).show()
+
+    def _stopWaiting(self):
+        if self._waitingForPlayer and not self._stopped:
+            self._waitingForPlayer = False
+            self.show()
+            self.raise_()
+            self.activateWindow()
 
     # Layout
 
@@ -239,7 +252,7 @@ class RoomWindow(MainWindow):
 
     def changeEvent(self, event):
         super(RoomWindow, self).changeEvent(event)
-        if event.type() == QtCore.QEvent.ActivationChange and hasattr(self, "chat"):
+        if event.type() == QtCore.QEvent.ActivationChange and hasattr(self, "chat") and not self._stopped:
             self.chat.markRead()
 
     # Called by the client
@@ -248,11 +261,17 @@ class RoomWindow(MainWindow):
         self.session.start(client)
         super(RoomWindow, self).addClient(client)
         self.overlay = Overlay(self.session, self.config)
-        self.overlay.attachmentChanged.connect(lambda: self.hotkeys.setPlayerProcesses(self.overlay.playerProcesses))
+        self.overlay.attachmentChanged.connect(self._playerChanged)
+        QtCore.QTimer.singleShot(PLAYER_WAIT, self._stopWaiting)
         self._configureHotkeys()
         self._starting = False
         self._updateHeader()
         self.session.changed.emit()
+
+    def _playerChanged(self):
+        self.hotkeys.setPlayerProcesses(self.overlay.playerProcesses)
+        if self.overlay.playerWindow:
+            self._stopWaiting()
 
     def setFeatures(self, featureList):
         self.playlistGroup.setEnabled(True)  # MainWindow only ever disables, but reconnecting may lead to a different server
@@ -283,6 +302,8 @@ class RoomWindow(MainWindow):
 
     @onGuiThread
     def showErrorMessage(self, message, criticalerror=False):
+        if criticalerror:
+            self._stopWaiting()
         super(RoomWindow, self).showErrorMessage(message, criticalerror)
         if not criticalerror and not self._starting and message not in map(getMessage, ONLY_LOGGED):
             self.bannerText.setText(re.sub(r"</?a\b[^>]*>", "", str(message)))  # Some contain links for the log
@@ -415,6 +436,7 @@ class RoomWindow(MainWindow):
         self.windowMenu.addAction(getMessage("room-tray-show"), self.toggleWindow)
 
     def toggleWindow(self):
+        self._waitingForPlayer = False
         if self.isVisible() and not self.isMinimized() and (self.isActiveWindow() or QtWidgets.QApplication.activeWindow() is None):
             if QtWidgets.QSystemTrayIcon.isSystemTrayAvailable():
                 self.hide()

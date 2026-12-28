@@ -21,21 +21,26 @@ twelve seconds ahead. Green is up to 1 second, amber up to 5, red above that. A 
 
 ### Overlay
 
-Status is shown at the top right of the player and chat at the bottom left. It stays while paused, typing or
-reconnecting; otherwise it is shown for 3 seconds and fades over 2. Mouse clicks go through it to the player.
+Status is shown at the top right of the screen the player is on, and chat at the bottom left. It keeps the same place
+whatever the size of the player, and is covered by whatever covers the player. It stays while paused, typing or
+reconnecting; otherwise it is shown for 3 seconds and fades over 2. When paused in fullscreen the chat box is always there:
+click it or press Alt+C to write. Mouse clicks go through everything else to the player.
+
+The panels use the acrylic glass of Windows 11 (22H2 or later). Elsewhere they are plain dark.
 
 ### Shortcuts
 
 | Keys | Action |
 |---|---|
-| Ctrl+Shift+O | Turn the overlay on or off |
-| Ctrl+Shift+Tab | Show the overlay for a moment |
-| Ctrl+Shift+C | Chat on top of the player (Enter sends, Escape closes) |
-| Ctrl+Shift+R | Reconnect now |
-| Ctrl+Shift+Y | Ready or not ready |
-| Ctrl+Shift+S | Show or hide the window |
+| Alt+O | Turn the overlay on or off |
+| Alt+T | Show the overlay for a moment |
+| Alt+C | Chat on top of the player (Enter sends, Escape closes) |
+| Alt+R | Reconnect now |
+| Alt+Y | Ready or not ready |
+| Alt+S | Show or hide the window |
 
-They only work while the player or Syncplay is in front, because browsers use some of the same keys. This, the keys, the
+They only work while the player or Syncplay is in front, because other programs use some of the same keys. Shortcuts of Windows,
+like Alt+Tab, cannot be chosen. This, the keys, the
 fade times, *pause when the connection is lost* and *share my playback position* are under the gear button. A hidden
 window can always be brought back with the Syncplay icon beside the clock.
 

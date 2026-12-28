@@ -20,8 +20,11 @@ SWP_NOOWNERZORDER = 0x200
 HWND_TOP, HWND_TOPMOST = 0, -1
 DWMWA_CLOAKED = 14
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND = 33, 2
 DWMWA_SYSTEMBACKDROP_TYPE = 38
-DWMSBT_MAINWINDOW = 2
+DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW = 2, 3  # Mica and acrylic
+MONITOR_DEFAULTTONEAREST = 2
+WM_NCCALCSIZE, WM_NCACTIVATE = 0x83, 0x86
 TH32CS_SNAPPROCESS = 0x2
 WM_HOTKEY = 0x0312
 MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, MOD_NOREPEAT = 1, 2, 4, 8, 0x4000
@@ -35,6 +38,10 @@ WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS = 0, 2
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 WINEVENTPROC = ctypes.WINFUNCTYPE(
     None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND, wintypes.LONG, wintypes.LONG, wintypes.DWORD, wintypes.DWORD)
+
+
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
 
 
 class PROCESSENTRY32W(ctypes.Structure):
@@ -65,6 +72,10 @@ _declare(user32.GetClientRect, wintypes.BOOL, wintypes.HWND, ctypes.POINTER(wint
 _declare(user32.ClientToScreen, wintypes.BOOL, wintypes.HWND, ctypes.POINTER(wintypes.POINT))
 _declare(user32.SetWindowPos, wintypes.BOOL, wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
          ctypes.c_int, wintypes.UINT)
+_declare(user32.MonitorFromWindow, wintypes.HMONITOR, wintypes.HWND, wintypes.DWORD)
+_declare(user32.GetMonitorInfoW, wintypes.BOOL, wintypes.HMONITOR, ctypes.POINTER(MONITORINFO))
+_declare(user32.DefWindowProcW, ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+_declare(user32.keybd_event, None, wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t)
 _declare(user32.SetWinEventHook, wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, WINEVENTPROC,
          wintypes.DWORD, wintypes.DWORD, wintypes.DWORD)
 _declare(user32.UnhookWinEvent, wintypes.BOOL, wintypes.HANDLE)
@@ -110,6 +121,20 @@ def clientRect(hwnd):
     if not user32.GetClientRect(hwnd, ctypes.byref(rect)) or not user32.ClientToScreen(hwnd, ctypes.byref(origin)):
         return None
     return origin.x, origin.y, rect.right, rect.bottom
+
+
+def monitorRect(hwnd):
+    """(x, y, width, height) of the whole screen which shows most of the window."""
+    info = MONITORINFO()
+    info.cbSize = ctypes.sizeof(info)
+    if not user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), ctypes.byref(info)):
+        return None
+    rect = info.rcMonitor
+    return rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top
+
+
+def isFullscreen(hwnd):
+    return clientRect(hwnd) == monitorRect(hwnd)
 
 
 def isCloaked(hwnd):
@@ -162,6 +187,17 @@ def activate(hwnd):
     return bool(user32.SetForegroundWindow(hwnd))
 
 
+def lookActive(hwnd):
+    """Windows only draws acrylic behind windows which look active, but the overlay must not take the focus."""
+    return user32.DefWindowProcW(hwnd, WM_NCACTIVATE, 1, 0)
+
+
+def keepMenuClosed():
+    """Without another key in between, letting go of Alt after a hotkey would open the menu of the program in front."""
+    for flags in 0, 2:  # Press and release a key which does not mean anything
+        user32.keybd_event(0xE8, 0, flags, 0)
+
+
 class WinEventHook(object):
     """Calls back on the thread which created it, for as long as that thread handles messages."""
     def __init__(self, callback, first, last=None, pid=0):
@@ -200,6 +236,11 @@ def isHighContrast():
     data = HIGHCONTRASTW(ctypes.sizeof(HIGHCONTRASTW), 0, None)
     user32.SystemParametersInfoW(0x42, data.cbSize, ctypes.byref(data), 0)  # SPI_GETHIGHCONTRAST
     return bool(data.dwFlags & 1)
+
+
+def updateFrame(hwnd):
+    """Makes Windows ask again how much of the window is frame."""
+    user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | 0x20)
 
 
 def drives():

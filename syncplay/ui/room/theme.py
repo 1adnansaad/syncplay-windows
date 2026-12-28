@@ -48,7 +48,7 @@ else:
     TEXT, SUBTLE, ON_ACCENT, ERROR = "#1a1a1a", "#5a5a5a", "#ffffff", "#b3171f"
     LEVELS = {logic.IN_SYNC: "#0f6b0f", logic.CLOSE: "#855600", logic.APART: "#b3171f", logic.UNKNOWN: "#5f5f5f"}
 TEXT_ON_VIDEO, OVERLAY_ACCENT = "#ffffff", _accentColour(True).name()  # The overlay is always dark
-OVERLAY_LEVELS = {logic.IN_SYNC: "#6ccb5f", logic.CLOSE: "#fce100", logic.APART: "#ff99a4", logic.UNKNOWN: "#bdbdbd"}
+OVERLAY_LEVELS = {logic.IN_SYNC: "#8ee283", logic.CLOSE: "#fce100", logic.APART: "#ffbcc3", logic.UNKNOWN: "#d0d0d0"}
 
 
 def styleSheet():
@@ -115,12 +115,12 @@ QGroupBox {{ border: none; margin-top: 26px; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 2px; top: 4px; }}
 QToolTip {{ background: {card}; color: {text}; border: 1px solid {stroke}; padding: 4px; }}
 """.format(
-        font=FONT, icons=ICON_FONT, window="transparent" if usesMica() else WINDOW, card=CARD, control=CONTROL, hover=HOVER,
+        font=FONT, icons=ICON_FONT, window="transparent" if usesBackdrop() else WINDOW, card=CARD, control=CONTROL, hover=HOVER,
         stroke=STROKE, text=TEXT, subtle=SUBTLE, onAccent=ON_ACCENT, accent=ACCENT, error=ERROR,
         unavailable="#8a8a8a" if DARK else "#8d8d8d")
 
 
-def usesMica():
+def usesBackdrop():
     """Windows 11 22H2 onwards, unless the user has turned off transparency or uses a contrast theme."""
     return (
         sys.getwindowsversion().build >= 22621 and
@@ -130,14 +130,14 @@ def usesMica():
 
 def prepareWindow(window):
     """Has to be called before the window is shown for the first time."""
-    if usesMica():
+    if usesBackdrop():
         window.setAttribute(Qt.WA_TranslucentBackground)
 
 
 def decorateWindow(window):
     hwnd = int(window.winId())
     winapi.setWindowAttribute(hwnd, winapi.DWMWA_USE_IMMERSIVE_DARK_MODE, DARK)
-    if usesMica():
+    if usesBackdrop():
         winapi.extendFrame(hwnd)
         winapi.setWindowAttribute(hwnd, winapi.DWMWA_SYSTEMBACKDROP_TYPE, winapi.DWMSBT_MAINWINDOW)
 

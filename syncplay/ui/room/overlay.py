@@ -1,10 +1,12 @@
 """Room status and chat on top of the window of the player.
 
 Each surface is a window of its own, placed directly above the player in the order of windows, so that
-other programs cover it just like they cover the player. The player does not own the surfaces, since that
+other programs cover it just like they cover the player. Where it is only depends on the screen, so nothing
+moves when the player is resized or leaves fullscreen. The player does not own the surfaces, since that
 would tie the input of both processes together and let a hanging player freeze Syncplay.
 """
 import time
+from ctypes import wintypes
 
 from syncplay import constants
 from syncplay.messages import getMessage
@@ -18,13 +20,14 @@ CHAT_WIDTH = 420
 MAX_PEOPLE = 8
 CHAT_LINES = 5
 CHAT_AGE = 60  # Seconds for which messages are repeated when the overlay comes back
-SMALLEST_PLAYER = 320, 180
+ACRYLIC_TINT = 110  # Of 255. What it takes for the coloured text to be readable on a white scene
 SEARCH_INTERVAL = 1.0
 
 
 class Surface(QtWidgets.QWidget):
     def __init__(self, width, interactive=False, focusable=False):
-        flags = Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+        # Not Qt.FramelessWindowHint, as Qt would then draw the window in a way for which Windows has no acrylic
+        flags = Qt.Tool | Qt.CustomizeWindowHint
         if not interactive:
             flags |= Qt.WindowTransparentForInput
         if not focusable:
@@ -38,18 +41,45 @@ class Surface(QtWidgets.QWidget):
         self.column.setContentsMargins(14, 10, 14, 10)
         self.column.setSpacing(4)
         self.setStyleSheet(
-            "QWidget {{ color: white; font-size: 14px; }} QLineEdit {{ background: #202020; border: 1px solid #8a8a8a; "
-            "border-bottom: 2px solid {accent}; border-radius: 4px; padding: 6px; }}"
-            "QPushButton {{ background: #3a3a3a; border: 1px solid #8a8a8a; border-radius: 4px; padding: 6px 12px; }}"
-            "QPushButton:hover {{ background: #505050; }}".format(accent=theme.OVERLAY_ACCENT))
+            "QWidget {{ color: white; font-size: 14px; }} QLineEdit {{ background: rgba(0, 0, 0, 70); "
+            "border: 1px solid rgba(255, 255, 255, 60); border-bottom: 1px solid rgba(255, 255, 255, 140); border-radius: 4px; "
+            "padding: 6px 8px; }}"
+            "QLineEdit:focus {{ border-bottom: 2px solid {accent}; }}"
+            "QPushButton {{ background: rgba(255, 255, 255, 25); border: 1px solid rgba(255, 255, 255, 60); border-radius: 4px; "
+            "padding: 6px 12px; }}"
+            "QPushButton:hover {{ background: rgba(255, 255, 255, 45); }}".format(accent=theme.OVERLAY_ACCENT))
+        hwnd = int(self.winId())
+        winapi.setWindowAttribute(hwnd, winapi.DWMWA_USE_IMMERSIVE_DARK_MODE, True)
+        self.hasAcrylic = theme.usesBackdrop() and winapi.setWindowAttribute(
+            hwnd, winapi.DWMWA_SYSTEMBACKDROP_TYPE, winapi.DWMSBT_TRANSIENTWINDOW)
+        if self.hasAcrylic:
+            winapi.setWindowAttribute(hwnd, winapi.DWMWA_WINDOW_CORNER_PREFERENCE, winapi.DWMWCP_ROUND)
+            winapi.extendFrame(hwnd)
+        winapi.updateFrame(hwnd)
+
+    def nativeEvent(self, eventType, message):
+        if bytes(eventType) == b"windows_generic_MSG":
+            details = wintypes.MSG.from_address(int(message))
+            if details.message == winapi.WM_NCCALCSIZE and details.wParam:
+                return True, 0  # No room for a frame
+            if details.message == winapi.WM_NCACTIVATE:
+                return True, winapi.lookActive(details.hWnd)
+        return False, 0
+
+    def showEvent(self, event):
+        super(Surface, self).showEvent(event)
+        winapi.lookActive(int(self.winId()))
 
     def paintEvent(self, event):
         # A style sheet does not paint the background of a translucent window
         painter = QtGui.QPainter(self)
+        if self.hasAcrylic:  # Windows cuts the corners
+            painter.fillRect(self.rect(), QtGui.QColor(20, 20, 20, ACRYLIC_TINT))
+            return
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         painter.setPen(QtGui.QColor(255, 255, 255, 40))
-        painter.setBrush(QtGui.QColor(18, 18, 18, 215))
-        painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 10, 10)
+        painter.setBrush(QtGui.QColor(28, 28, 28, 225))
+        painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 8, 8)
 
     def text(self, bold=False):
         label = QtWidgets.QLabel()
@@ -188,22 +218,23 @@ class Overlay(QtCore.QObject):
         if not self.visibility.enabled or not self._findPlayer(force=True) or not winapi.isShown(self.playerWindow):
             return False
         self.input.setMaxLength(constants.MAX_CHAT_MESSAGE_LENGTH)
-        self._updateInput()
-        self.visibility.stayWhile("typing", True, time.monotonic())
-        self._show()
+        self._startTyping()
         winapi.activate(self._handles[3])
         self.entry.activateWindow()
-        self.input.setFocus()
         return True
 
+    def _startTyping(self):
+        self.visibility.stayWhile("typing", True, time.monotonic())
+        self.input.setFocus()
+        self._show()
+
     def closeChat(self, returnFocus=True):
-        if not self.entry.isVisible():
+        if not self.visibility.isStayingWhile("typing"):
             return
         hadFocus = winapi.foregroundWindow() == self._handles[3]
         if returnFocus and hadFocus and self.playerWindow:
             winapi.activate(self.playerWindow)  # Before hiding, as Windows would otherwise pick a window
         self.input.keepOpen()
-        self.entry.hide()
         self.visibility.stayWhile("typing", False, time.monotonic())
         self._show()
 
@@ -214,12 +245,16 @@ class Overlay(QtCore.QObject):
             self.input.keepOpen()
 
     def _focusChanged(self, window):
-        if self.entry.isVisible() and window is not self.entry.windowHandle():
+        typing = self.visibility.isStayingWhile("typing")
+        if window is not None and window == self.entry.windowHandle():
+            if not typing and winapi.foregroundWindow() == self._handles[3]:  # Clicked while it was waiting there
+                self._startTyping()
+        elif typing:
             # Later, as this also happens briefly while the input is being activated
             QtCore.QTimer.singleShot(150, self._closeWithoutFocus)
 
     def _closeWithoutFocus(self):
-        if self.entry.isVisible() and winapi.foregroundWindow() != self._handles[3]:
+        if winapi.foregroundWindow() != self._handles[3]:
             self.closeChat(returnFocus=False)
 
     # Events
@@ -233,7 +268,6 @@ class Overlay(QtCore.QObject):
         self._show()
 
     def _connectionChanged(self):
-        self._updateInput()
         self._tick()
 
     def _countdownChanged(self):
@@ -247,7 +281,8 @@ class Overlay(QtCore.QObject):
 
     def _updateInput(self):
         self.input.setPlaceholderText(getMessage(
-            "room-overlay-chat-placeholder" if self.session.canChat() else
+            ("room-overlay-chat-placeholder" if self.visibility.isStayingWhile("typing") else "room-chat-placeholder")
+            if self.session.canChat() else
             "room-chat-disabled" if self.session.isConnected() else "room-chat-offline"))
 
     # Following the player
@@ -278,8 +313,11 @@ class Overlay(QtCore.QObject):
                         (winapi.EVENT_SYSTEM_MINIMIZESTART, winapi.EVENT_SYSTEM_MINIMIZEEND, 0)):
                     self._hooks.append(winapi.WinEventHook(self._playerEvent, first, last, pid))
         if found != self.playerWindow or processes != self.playerProcesses:
+            isNew = found is not None and self.playerWindow is None
             self.playerWindow, self.playerProcesses = found, processes
             self.attachmentChanged.emit()
+            if isNew:
+                self.reveal()
         return bool(found)
 
     def _playerEvent(self, event, hwnd, idObject):
@@ -304,15 +342,18 @@ class Overlay(QtCore.QObject):
         now = time.monotonic()
         self._fadeTimer.stop()
         opacity = self.visibility.opacity(now)
-        rect = winapi.clientRect(self.playerWindow) if self.playerWindow and winapi.isShown(self.playerWindow) else None
-        if opacity == 0.0 or not rect or rect[2] < SMALLEST_PLAYER[0] or rect[3] < SMALLEST_PLAYER[1]:
+        screen = winapi.monitorRect(self.playerWindow) if self.playerWindow and winapi.isShown(self.playerWindow) else None
+        if opacity == 0.0 or not screen:
             for surface in self.surfaces:
                 if surface.isVisible():
                     surface.hide()
         else:
+            # Nothing to watch, and nothing else on the screen to talk to each other with
+            offerChat = self.visibility.isStayingWhile("paused") and self.session.canChat() and winapi.isFullscreen(self.playerWindow)
+            self._updateInput()
             self._updateStatus(now)
-            self._updateChat()
-            self._place(rect, opacity, self.visibility.isStayingWhile("typing"))
+            self._updateChat(offerChat)
+            self._place(screen, opacity, offerChat or self.visibility.isStayingWhile("typing"))
         change = self.visibility.nextChange(now)
         if change is not None:
             self._fadeTimer.start(int(change * 1000) + 1)
@@ -361,23 +402,26 @@ class Overlay(QtCore.QObject):
     def _shorten(name, length=22):
         return name if len(name) <= length else name[:length - 1] + "\u2026"
 
-    def _updateChat(self):
-        oldest = time.time() - CHAT_AGE
+    def _updateChat(self, always):
+        oldest = 0 if always else time.time() - CHAT_AGE
         entries = [entry for entry in list(self.session.history())[-CHAT_LINES:] if time.mktime(entry.time) >= oldest]
+        if always and not entries:
+            entries = [getMessage("room-chat-empty")]
         if entries == self._shownChat:
             return
         self._shownChat = entries
         self.lines.setText("<br>".join(
+            coloured(entry, "#d0d0d0") if isinstance(entry, str) else
             coloured(entry.username, logic.usernameColour(entry.username, True), bold=True) + " " +
             coloured(entry.text, theme.TEXT_ON_VIDEO) if entry.kind is None else
             "<i>{}</i>".format(coloured(entry.text, "#d0d0d0")) for entry in entries))
 
-    def _place(self, rect, opacity, typing):
-        x, y, width, height = rect
+    def _place(self, screen, opacity, showInput):
+        x, y, width, height = screen
         above = below = None
         for surface, shown in (
                 (self.status, True), (self.actions, self.session.needsReconnecting()),
-                (self.entry, typing), (self.chat, bool(self._shownChat))):
+                (self.entry, showInput), (self.chat, bool(self._shownChat))):
             if not shown:
                 if surface.isVisible():
                     surface.hide()
@@ -392,7 +436,7 @@ class Overlay(QtCore.QObject):
                 above = top + surfaceHeight + margin // 3
             else:
                 left = x + margin
-                # Above the controls most players show at the bottom
+                # Above the controls of a player in fullscreen, and the taskbar
                 bottom = (y + height - margin * 4) if below is None else below
                 top = bottom - surfaceHeight
                 below = top - margin // 3
@@ -408,6 +452,7 @@ class Overlay(QtCore.QObject):
         self._removeHooks()
         QtWidgets.QApplication.instance().focusWindowChanged.disconnect(self._focusChanged)
         self.visibility.setEnabled(False, 0)
+        self.visibility.stayWhile("typing", False, 0)  # A check whether it still has the focus may be on its way
         for surface in self.surfaces:
             surface.close()
             surface.deleteLater()

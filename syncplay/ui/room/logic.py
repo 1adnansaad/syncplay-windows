@@ -146,13 +146,17 @@ KEYS.update({chr(code): code for code in list(range(0x30, 0x3A)) + list(range(0x
 KEYS.update({"F{}".format(number): 0x6F + number for number in range(1, 25)})
 
 DEFAULT_HOTKEYS = {
-    "toggleOverlay": "Ctrl+Shift+O",
-    "revealOverlay": "Ctrl+Shift+Tab",
-    "overlayChat": "Ctrl+Shift+C",
-    "reconnect": "Ctrl+Shift+R",
-    "toggleReady": "Ctrl+Shift+Y",
-    "toggleWindow": "Ctrl+Shift+S",
+    "toggleOverlay": "Alt+O",
+    "revealOverlay": "Alt+T",
+    "overlayChat": "Alt+C",
+    "reconnect": "Alt+R",
+    "toggleReady": "Alt+Y",
+    "toggleWindow": "Alt+S",
 }
+
+# Used by Windows itself, which does not always stop programs from taking them
+RESERVED_HOTKEYS = {(modifiers, KEYS[key]) for modifiers, key in (
+    (0x1, "Tab"), (0x5, "Tab"), (0x3, "Tab"), (0x7, "Tab"), (0x1, "Space"), (0x1, "Return"), (0x1, "F4"), (0x3, "Del"))}
 
 
 def parseHotkey(text):
@@ -166,7 +170,8 @@ def parseHotkey(text):
     modifiers = sum(MODIFIERS[part] for part in parts[:-1])
     if not modifiers & ~MODIFIERS["Shift"]:
         return None
-    return modifiers, KEYS[parts[-1]]
+    hotkey = modifiers, KEYS[parts[-1]]
+    return None if hotkey in RESERVED_HOTKEYS else hotkey
 
 
 def hotkeyText(modifiers, key):

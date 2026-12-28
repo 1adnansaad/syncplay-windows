@@ -52,6 +52,8 @@ class WindowTest(unittest.TestCase):
         client = Client(name, self.server, ui=self.window, checkForUpdatesAutomatically=False, **options)
         self.addCleanup(self.dispose, self.window)
         self.settle(3)
+        self.assertTrue(self.window.isHidden())  # Until there is a player
+        self.window._stopWaiting()
         return client, self.window
 
     @staticmethod
@@ -212,6 +214,47 @@ class WindowTest(unittest.TestCase):
         self.settle(2)
         self.assertTrue(w.playback.play.isEnabled())
 
+    def test_overlay_follows_the_player(self):
+        client, w = self.join("a", file=mediaFile("one.mkv"))
+        self.assertTrue(w.config["overlayEnabled"])
+        w._waitingForPlayer = True
+        w.hide()
+        places, state = {}, {"fullscreen": False}
+        overlay = w.overlay
+        for name, replacement in (
+                ("isShown", lambda hwnd: True), ("monitorRect", lambda hwnd: (0, 0, 1920, 1080)),
+                ("isFullscreen", lambda hwnd: state["fullscreen"]), ("findPlayerWindow", lambda processes: 1),
+                ("placeAbove", lambda hwnd, target, *place: places.__setitem__(hwnd, place[:4]))):
+            self.patch("syncplay.ui.room.winapi." + name, replacement)
+        overlay._findPlayer(force=True)
+        self.assertFalse(w.isHidden())
+        overlay.playerWindow = 1
+        w.session.history().clear()
+        with mock.patch.object(overlay, "_findPlayer"):
+            self.settle()
+            self.assertTrue(client.player.paused)
+            self.assertTrue(overlay.status.isVisible())
+            self.assertFalse(overlay.chat.isVisible() or overlay.entry.isVisible())
+            left, top, width, height = places[overlay._handles[0]]
+            self.assertEqual((1920 - 20, 20), (left + width, top))
+            # The chat box is there without any messages, but does not take the focus
+            state["fullscreen"] = True
+            self.settle()
+            self.assertTrue(overlay.chat.isVisible() and overlay.entry.isVisible())
+            self.assertIn(getMessage("room-chat-empty"), overlay.lines.text())
+            self.assertEqual(getMessage("room-chat-placeholder"), overlay.input.placeholderText())
+            self.assertFalse(overlay.visibility.isStayingWhile("typing"))
+            left, top, width, height = places[overlay._handles[3]]
+            self.assertEqual((20, 1080 - 80), (left, top + height))
+            # Using it
+            overlay._startTyping()
+            self.assertEqual(getMessage("room-overlay-chat-placeholder"), overlay.input.placeholderText())
+            overlay.closeChat()
+            self.assertTrue(overlay.entry.isVisible())
+            state["fullscreen"] = False
+            self.settle()
+            self.assertFalse(overlay.entry.isVisible())
+
     def test_messages_from_other_threads(self):
         client, w = self.join("a")
         thread = threading.Thread(target=lambda: w.showErrorMessage("from a <a href='x'>thread</a>"))
@@ -233,7 +276,7 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(getMessage("room-hotkey-conflict"), dialog._problems["reconnect"].text())
         press(Qt.Key_T, Qt.NoModifier, ord("T"))
         self.assertEqual("Ctrl+Alt+T", edit.text())
-        press(Qt.Key_O, Qt.ControlModifier | Qt.ShiftModifier, ord("O"))
+        press(Qt.Key_O, Qt.AltModifier, ord("O"))
         self.assertEqual(getMessage("room-hotkey-duplicate"), dialog._problems["toggleOverlay"].text())
         self.assertFalse(dialog._okButton.isEnabled())
         press(Qt.Key_Delete, Qt.NoModifier, 0x2E)

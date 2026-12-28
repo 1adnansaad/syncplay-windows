@@ -109,6 +109,8 @@ class HotkeyTest(unittest.TestCase):
         self.assertEqual((1, 0x70), logic.parseHotkey("Alt+F1"))
         for text in (None, "", "A", "Shift+A", "Esc", "Ctrl+Esc", "Ctrl", "Ctrl+Ctrl+A", "Ctrl+\u00e9", "+", "Tab"):
             self.assertIsNone(logic.parseHotkey(text), text)
+        for text in "Alt+Tab", "Shift+Alt+Tab", "Alt+Space", "Alt+F4", "Alt+Return":
+            self.assertIsNone(logic.parseHotkey(text), text)  # Those of Windows
         for text in logic.DEFAULT_HOTKEYS.values():
             self.assertEqual(text, logic.hotkeyText(*logic.parseHotkey(text)))
         self.assertIsNone(logic.hotkeyText(0, ord("A")))
@@ -118,7 +120,7 @@ class HotkeyTest(unittest.TestCase):
         hotkeys = logic.effectiveHotkeys({"reconnect": "", "toggleReady": "Alt+R", "unknown": "Alt+X", "toggleOverlay": "O"})
         self.assertEqual("", hotkeys["reconnect"])
         self.assertEqual("Alt+R", hotkeys["toggleReady"])
-        self.assertEqual("Ctrl+Shift+O", hotkeys["toggleOverlay"])
+        self.assertEqual("Alt+O", hotkeys["toggleOverlay"])
         self.assertNotIn("unknown", hotkeys)
         self.assertEqual(logic.DEFAULT_HOTKEYS, logic.effectiveHotkeys("garbage"))
 
