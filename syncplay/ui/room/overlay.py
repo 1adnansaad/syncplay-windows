@@ -21,7 +21,7 @@ CHAT_WIDTH = 420
 MAX_PEOPLE = 8
 CHAT_LINES = 5
 CHAT_AGE = 60  # Seconds for which messages are repeated when the overlay comes back
-ACRYLIC_TINT = 110  # Of 255. What it takes for the coloured text to be readable on a white scene
+ACRYLIC_TINT = 50  # Of 255. With less, text cannot be read on a white scene
 SEARCH_INTERVAL = 1.0
 
 
@@ -223,7 +223,7 @@ class Overlay(QtCore.QObject):
             rows += [(keys, getMessage("room-hotkey-" + action)) for action, keys in self._shortcuts.items() if action != "toggleShortcuts"]
         self.shortcutList.setText("<table>{}</table>".format("".join(
             "<tr><td style=\"padding-right:12px\">{}</td><td>{}</td></tr>".format(
-                coloured(keys, theme.OVERLAY_ACCENT, bold=True), coloured(text, theme.TEXT_ON_VIDEO)) for keys, text in rows)))
+                coloured(keys, theme.TEXT_ON_VIDEO, bold=True), coloured(text, theme.TEXT_ON_VIDEO)) for keys, text in rows)))
         self.shortcuts.preferredWidth = self.shortcuts.column.sizeHint().width()
 
     def reveal(self):
@@ -440,7 +440,7 @@ class Overlay(QtCore.QObject):
                 coloured(ready + self._shorten(name), logic.usernameColour(name, True)), coloured(offset, colour, bold=True))
             for name, offset, colour, ready in people[:MAX_PEOPLE]]
         if len(people) > MAX_PEOPLE:
-            rows.append("<tr><td colspan=\"2\">{}</td></tr>".format(coloured("+{}".format(len(people) - MAX_PEOPLE), "#bdbdbd")))
+            rows.append("<tr><td colspan=\"2\">{}</td></tr>".format(coloured("+{}".format(len(people) - MAX_PEOPLE), "#e6e6e6")))
         self.people.setText("<table width=\"100%\">{}</table>".format("".join(rows)))
         self.people.setVisible(session.isConnected() and bool(people))
         self.message.setText(coloured(message, theme.TEXT_ON_VIDEO))
@@ -459,10 +459,10 @@ class Overlay(QtCore.QObject):
             return
         self._shownChat = entries
         self.lines.setText("<br>".join(
-            coloured(entry, "#d0d0d0") if isinstance(entry, str) else
+            coloured(entry, "#e6e6e6") if isinstance(entry, str) else
             coloured(entry.username, logic.usernameColour(entry.username, True), bold=True) + " " +
             coloured(entry.text, theme.TEXT_ON_VIDEO) if entry.kind is None else
-            "<i>{}</i>".format(coloured(entry.text, "#d0d0d0")) for entry in entries))
+            "<i>{}</i>".format(coloured(entry.text, "#e6e6e6")) for entry in entries))
 
     def _place(self, screen, opacity, showInput):
         x, y, width, height = screen

@@ -48,7 +48,7 @@ else:
     TEXT, SUBTLE, ON_ACCENT, ERROR = "#1a1a1a", "#5a5a5a", "#ffffff", "#b3171f"
     LEVELS = {logic.IN_SYNC: "#0f6b0f", logic.CLOSE: "#855600", logic.APART: "#b3171f", logic.UNKNOWN: "#5f5f5f"}
 TEXT_ON_VIDEO, OVERLAY_ACCENT = "#ffffff", _accentColour(True).name()  # The overlay is always dark
-OVERLAY_LEVELS = {logic.IN_SYNC: "#8ee283", logic.CLOSE: "#fce100", logic.APART: "#ffbcc3", logic.UNKNOWN: "#d0d0d0"}
+OVERLAY_LEVELS = {logic.IN_SYNC: "#b4f0ab", logic.CLOSE: "#ffee70", logic.APART: "#ffd2d7", logic.UNKNOWN: "#e6e6e6"}
 
 
 def styleSheet():
