@@ -57,6 +57,14 @@ class ConfigurationGetter(object):
             "filenamePrivacyMode": constants.PRIVACY_SENDRAW_MODE,
             "filesizePrivacyMode": constants.PRIVACY_SENDRAW_MODE,
             "pauseOnLeave": False,
+            "pauseOnDisconnect": False,
+            "sharePlaybackPosition": True,
+            "overlayEnabled": True,
+            "overlayHoldTime": constants.OVERLAY_HOLD_TIME,
+            "overlayFadeTime": constants.OVERLAY_FADE_TIME,
+            "hotkeysEnabled": True,
+            "hotkeysEverywhere": False,
+            "hotkeys": {},
             "readyAtStart": False,
             "unpauseAction": constants.UNPAUSE_IFOTHERSREADY_MODE,
             "autoplayInitialState": None,
@@ -130,6 +138,11 @@ class ConfigurationGetter(object):
             "noStore",
             "dontSlowDownWithMe",
             "pauseOnLeave",
+            "pauseOnDisconnect",
+            "sharePlaybackPosition",
+            "overlayEnabled",
+            "hotkeysEnabled",
+            "hotkeysEverywhere",
             "readyAtStart",
             "autoplayRequireSameFilenames",
             "clearGUIData",
@@ -173,6 +186,7 @@ class ConfigurationGetter(object):
             "roomList",
             "perPlayerArguments",
             "mediaSearchDirectories",
+            "hotkeys",
             "trustedDomains",
             "publicServers",
         ]
@@ -197,7 +211,9 @@ class ConfigurationGetter(object):
             "chatOSDMargin",
             "notificationTimeout",
             "alertTimeout",
-            "chatTimeout"
+            "chatTimeout",
+            "overlayHoldTime",
+            "overlayFadeTime"
         ]
 
         self._hexadecimal = [
@@ -215,7 +231,8 @@ class ConfigurationGetter(object):
                 "fastforwardOnDesync", "dontSlowDownWithMe",
                 "forceGuiPrompt", "filenamePrivacyMode",
                 "filesizePrivacyMode", "unpauseAction",
-                "pauseOnLeave", "readyAtStart", "autoplayMinUsers",
+                "pauseOnLeave", "pauseOnDisconnect", "sharePlaybackPosition",
+                "readyAtStart", "autoplayMinUsers",
                 "autoplayInitialState", "mediaSearchDirectories",
                 "watchedSubfolder", "watchedSubfolderAutocreate", "watchedAutoMove",
                 "watchedHistoryEnabled", "autoRemoveWatchedFromPlaylist",
@@ -225,6 +242,8 @@ class ConfigurationGetter(object):
                 "onlySwitchToTrustedDomains", "trustedDomains", "publicServers"],
             "gui": [
                 "autosaveJoinsToList",
+                "overlayEnabled", "overlayHoldTime", "overlayFadeTime",
+                "hotkeysEnabled", "hotkeysEverywhere", "hotkeys",
                 "showOSD", "showOSDWarnings", "showSlowdownOSD",
                 "showDifferentRoomOSD", "showSameRoomOSD",
                 "showNonControllerOSD", "showDurationNotification",

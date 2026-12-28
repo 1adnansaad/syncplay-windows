@@ -20,6 +20,7 @@ import syncplay
 from syncplay import constants
 from syncplay.messages import getMessage
 from syncplay.protocols import SyncServerProtocol
+from syncplay.userPositions import PositionSample, isValidPositionSample
 from syncplay.utils import RoomPasswordProvider, NotControlledRoom, RandomStringGenerator, meetsMinVersion, playlistIsValid, truncateText, getListAsMultilineString, convertMultilineStringToList
 
 class SyncFactory(Factory):
@@ -84,7 +85,10 @@ class SyncFactory(Factory):
         if room:
             paused, position = room.isPaused(), room.getPosition()
             setBy = room.getSetBy()
-            watcher.sendState(position, paused, doSeek, setBy, forcedUpdate)
+            userPositions = None
+            if not forcedUpdate and watcher.wantsUserPositions():
+                userPositions = room.getReportedPositions(watcher)
+            watcher.sendState(position, paused, doSeek, setBy, forcedUpdate, userPositions)
 
     def getFeatures(self):
         features = dict()
@@ -98,6 +102,7 @@ class SyncFactory(Factory):
         features["maxRoomNameLength"] = constants.MAX_ROOM_NAME_LENGTH
         features["maxFilenameLength"] = constants.MAX_FILENAME_LENGTH
         features["setOthersReadiness"] = True
+        features["userPositions"] = True
 
         return features
 
@@ -631,6 +636,17 @@ class Room(object):
     def getWatchers(self):
         return list(self._watchers.values())
 
+    def getReportedPositions(self, forWatcher):
+        now = time.monotonic()
+        positions = {}
+        for watcher in self._watchers.values():
+            sample = watcher.getReportedPosition()
+            if watcher is forWatcher or sample is None or sample.age(now) > constants.USER_POSITION_EXPIRY:
+                continue
+            positions[watcher.getName()] = {
+                "position": sample.position, "paused": sample.paused, "age": round(sample.age(now), 3)}
+        return positions
+
     def addWatcher(self, watcher):
         if self._watchers or self.isPersistent():
             watcher.setPosition(self.getPosition())
@@ -731,6 +747,7 @@ class Watcher(object):
         self._room = None
         self._file = None
         self._position = None
+        self._reportedPosition = None  # Kept apart from _position, which is overwritten by other users' seeks
         self._lastUpdatedOn = time.time()
         self._sendStateTimer = None
         self._connector.setWatcher(self)
@@ -740,10 +757,12 @@ class Watcher(object):
         if file_ and "name" in file_:
             file_["name"] = truncateText(file_["name"], constants.MAX_FILENAME_LENGTH)
         self._file = file_
+        self._reportedPosition = None
         self._server.sendFileUpdate(self)
 
     def setRoom(self, room):
         self._room = room
+        self._reportedPosition = None
         if room is None:
             self._deactivateStateTimer()
         else:
@@ -776,6 +795,20 @@ class Watcher(object):
 
     def setPosition(self, position):
         self._position = position
+
+    def setReportedPosition(self, sample, messageAge):
+        if not isValidPositionSample(sample):
+            self._reportedPosition = None
+            return
+        messageAge = min(max(0, messageAge), constants.USER_POSITION_EXPIRY)
+        self._reportedPosition = PositionSample(sample["position"], sample["paused"], time.monotonic() - messageAge)
+
+    def getReportedPosition(self):
+        return self._reportedPosition
+
+    def wantsUserPositions(self):
+        features = self._connector.getFeatures()
+        return isinstance(features, dict) and features.get("userPositions") is True
 
     def getPosition(self):
         if self._position is None:
@@ -855,9 +888,9 @@ class Watcher(object):
         if self._sendStateTimer and self._sendStateTimer.running:
             self._sendStateTimer.stop()
 
-    def sendState(self, position, paused, doSeek, setBy, forcedUpdate):
+    def sendState(self, position, paused, doSeek, setBy, forcedUpdate, userPositions=None):
         if self._connector.isLogged():
-            self._connector.sendState(position, paused, doSeek, setBy, forcedUpdate)
+            self._connector.sendState(position, paused, doSeek, setBy, forcedUpdate, userPositions)
         if time.time() - self._lastUpdatedOn > constants.PROTOCOL_TIMEOUT:
             self._server.removeWatcher(self)
             self._connector.drop()

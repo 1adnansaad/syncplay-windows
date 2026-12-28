@@ -474,6 +474,19 @@ function display_secondary_osd ( argument )
     return errormsg
 end
 
+function get_volume ()
+    -- [Used by get-volume command]
+    -- VLC treats 256 as 100%
+
+    return math.floor(vlc.volume.get() * 100 / 256 + 0.5)
+end
+
+function set_volume (percentage)
+    -- [Used by set-volume command]
+
+    vlc.volume.set(math.floor(percentage * 256 / 100 + 0.5))
+end
+
 function load_file (filepath)
     -- [Used by load-file command]
 
@@ -510,6 +523,8 @@ function do_command ( command, argument)
     elseif command == "display-osd"           then           errormsg = display_osd(argument)
     elseif command == "display-secondary-osd" then           errormsg = display_secondary_osd(argument)
     elseif command == "load-file"             then response           = load_file(argument)
+    elseif command == "get-volume"            then response           = "volume"..msgseperator..get_volume()..msgterminator
+    elseif command == "set-volume"            then                      set_volume(radixsafe_tonumber(argument))
     elseif command == "close-vlc"             then                      quit_vlc()
     else                                                     errormsg = unknowncommand
     end

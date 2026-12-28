@@ -51,6 +51,9 @@ class MpcHcApi:
     def openFile(self, filePath):
         self.__listener.SendCommand(self.CMD_OPENFILE, filePath)
 
+    def getWindowHandle(self):
+        return self.__listener.mpcHandle
+
     def isPaused(self):
         return self.playState != self.__MPC_PLAYSTATE.PS_PLAY and self.playState is not None
 
@@ -404,6 +407,9 @@ class MPCHCAPIPlayer(BasePlayer):
             self.__switchPauseCalls = True
         if filePath:
             self.openFile(filePath)
+
+    def getWindowHandle(self):
+        return self._mpcApi.getWindowHandle()
 
     def openFile(self, filePath, resetPosition=False):
         self._mpcApi.openFile(filePath)

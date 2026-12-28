@@ -50,6 +50,10 @@ en = {
 
     "room-join-notification": "{} has joined the room: '{}'",  # User
     "left-notification": "{} has left",  # User
+    "left-or-disconnected-notification": "{} left or lost connection",  # User
+    "player-not-ready-error": "The media player is not ready yet. Please try again in a moment.",
+    "local-file-missing-error": "Could not find the file '{}'.",  # Path
+    "local-file-not-opened-error": "The media player did not open '{}'. It may not support this type of file.",  # Filename
     "left-paused-notification": "{} left, {} paused",  # User who left, User who paused
     "playing-notification": "{} is playing '{}' ({})",  # User, file, duration
     "playing-notification/room-addendum": " in room: '{}'",  # Room
@@ -628,5 +632,134 @@ en = {
     "watched-ago-hours": "{} hour(s) ago", # hours
     "watched-ago-days": "{} day(s) ago", # dates
     "playlist-skip-warning-tooltip": "Warning: This appears to skip unwatched file {}.", # missing file number
-    "playlist-out-of-order-warning-tooltip": "Warning: File {} appears out of order after file {}. File {} was expected instead." # actual file number, previous file number, expected file number
+    "playlist-out-of-order-warning-tooltip": "Warning: File {} appears out of order after file {}. File {} was expected instead.", # actual file number, previous file number, expected file number
+
+    # Room window and overlay (Windows). Languages without these use the English text.
+    "room-connecting": "Connecting\u2026",
+    "room-connected": "Connected",
+    "room-retrying": "Connection lost. Retrying in {} s",  # Seconds
+    "room-reconnecting": "Reconnecting\u2026",
+    "room-failed": "Disconnected. {}",  # Reason
+    "room-connection-lost-notice": "Connection lost. Playback continues and Syncplay is reconnecting.",
+    "room-reconnected-notice": "Reconnected to the room",
+    "room-reconnect-now": "Reconnect now",
+    "room-latency": "{} ms",  # Milliseconds
+    "room-latency-tooltip": "Time a message takes to the server and back",
+    "room-settings": "Room settings",
+    "room-more": "More options",
+    "room-panel-media": "Media",
+    "room-panel-lobby": "Room",
+    "room-dismiss": "Dismiss",
+
+    "room-places": "Places",
+    "room-back": "Back",
+    "room-forward": "Forward",
+    "room-up": "Up one folder",
+    "room-refresh": "Refresh",
+    "room-path": "Folder path",
+    "room-search": "Search this folder",
+    "room-search-tooltip": "Type to filter this folder. Press Enter to search its subfolders too.",
+    "room-view-list": "List view",
+    "room-view-thumbnails": "Thumbnail view",
+    "room-filter": "Types of file to show",
+    "room-filter-media": "Media files",
+    "room-filter-video": "Video",
+    "room-filter-audio": "Audio",
+    "room-filter-all": "All files",
+    "room-this-pc": "This PC",
+    "room-drives": "Drives",
+    "room-common": "Folders",
+    "room-pinned": "Pinned",
+    "room-recent": "Recent",
+    "room-home": "Home",
+    "room-desktop": "Desktop",
+    "room-downloads": "Downloads",
+    "room-videos": "Videos",
+    "room-music": "Music",
+    "room-files": "Files",
+    "room-modified": "Modified",
+    "room-loading": "Loading\u2026",
+    "room-searching": "Searching subfolders\u2026",
+    "room-folder-empty": "There are no matching files here.",
+    "room-folder-missing": "This folder or drive is not available: {}",  # Path
+    "room-folder-denied": "You do not have permission to open {}",  # Path
+    "room-search-limited": "Only the first {} results are shown.",  # Number
+    "room-load-paused": "Load paused, just for me",
+    "room-add-to-playlist": "Add to shared playlist",
+    "room-pin-folder": "Pin this folder",
+    "room-unpin-folder": "Unpin this folder",
+    "room-watched": "watched",
+    "room-not-media": "'{}' does not look like a media file. Right-click it to load it anyway.",  # Filename
+    "room-no-selection": "Double-click a file to load it, paused, just for you.",
+    "room-match-none": "Nobody else is here yet",
+    "room-match-same": "{} with the same file",  # Number of users
+    "room-match-different": "{} with a different file",  # Number of users
+    "room-match-unknown": "{} unknown",  # Number of users
+
+    "room-previous": "Previous in shared playlist",
+    "room-next": "Next in shared playlist",
+    "room-play": "Play",
+    "room-pause": "Pause",
+    "room-seek": "Position",
+    "room-volume": "Volume",
+    "room-nothing-loaded": "Nothing loaded",
+    "room-holding": "Paused just for you. Press Play to join the room.",
+    "room-operators-only": "Only room operators can control playback in this room.",
+
+    "room-people": "People",
+    "room-ready-count": "{} of {} ready",  # Ready users, users
+    "room-you": "you",
+    "room-operator": "operator",
+    "room-user-ready": "Ready",
+    "room-user-not-ready": "Not ready",
+    "room-user-no-file": "No file",
+    "room-user-readiness-unknown": "Readiness unknown",
+    "room-file-same": "Same file as you",
+    "room-file-different": "Different {}",  # E.g. filename, duration
+    "room-file-unknown": "Match unknown",
+    "room-offset-tooltip": "Playback position compared to yours: + is ahead of you, - is behind you",
+    "room-offset-unavailable": "Position not available",
+    "room-offset-room": "You vs room: {}",  # Offset
+    "room-offset-no-server-support": "This server does not share the positions of individual users.",
+    "room-ready-select-media": "Select media",
+    "room-ready": "Ready",
+    "room-ready-cancel": "Cancel ready",
+    "room-ready-unsupported": "Readiness not available",
+    "room-countdown": "Everyone is ready. Playing in {}",  # Seconds
+    "room-cancel": "Cancel",
+
+    "room-tab-chat": "Chat",
+    "room-tab-playlist": "Playlist",
+    "room-tab-rooms": "Rooms",
+    "room-tab-log": "Log",
+    "room-chat-placeholder": "Message the room",
+    "room-chat-offline": "You can chat again once reconnected",
+    "room-chat-disabled": "Chat is turned off on this server",
+    "room-chat-history": "Chat history",
+
+    "room-overlay-chat-placeholder": "Enter to send, Esc to close",
+    "room-tray-show": "Show or hide Syncplay",
+
+    "room-settings-overlay": "Overlay",
+    "room-settings-overlay-enabled": "Show the overlay on top of the player",
+    "room-settings-hold": "Stay fully visible for",
+    "room-settings-fade": "Then fade out over",
+    "room-settings-seconds": " s",
+    "room-settings-recovery": "Connection",
+    "room-settings-pause-on-disconnect": "Pause my player when the connection is lost",
+    "room-settings-share-position": "Share my playback position with people in the room",
+    "room-settings-hotkeys": "Keyboard shortcuts",
+    "room-settings-hotkeys-enabled": "Use keyboard shortcuts",
+    "room-settings-hotkeys-everywhere": "Also while other programs are in front",
+    "room-settings-hotkeys-hint": "Shortcuts need Ctrl, Alt or the Windows key. Clear one to turn it off.",
+    "room-settings-hotkey-clear": "Turn off",
+    "room-settings-hotkey-reset": "Restore defaults",
+    "room-hotkey-duplicate": "Used more than once",
+    "room-hotkey-conflict": "In use by another program",
+    "room-hotkey-toggleOverlay": "Turn the overlay on or off",
+    "room-hotkey-revealOverlay": "Show the overlay for a moment",
+    "room-hotkey-overlayChat": "Chat on top of the player",
+    "room-hotkey-reconnect": "Reconnect now",
+    "room-hotkey-toggleReady": "Ready or not ready",
+    "room-hotkey-toggleWindow": "Show or hide this window",
 }

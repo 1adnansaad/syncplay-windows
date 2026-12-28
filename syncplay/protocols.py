@@ -102,6 +102,7 @@ class SyncClientProtocol(JSONCommandProtocol):
             self.sendHello()
 
     def connectionLost(self, reason):
+        self._client.connectionWasLost(self)
         try:
             if "Invalid DNS-ID" in str(reason.value):
                 self._client._serverSupportsTLS = False
@@ -126,7 +127,7 @@ class SyncClientProtocol(JSONCommandProtocol):
 
     def dropWithError(self, error):
         self._client.ui.showErrorMessage(error)
-        self._client.protocolFactory.stopRetrying()
+        self._client.protocolFactory.stopRetrying(error)
         self.drop()
 
     def _extractHelloArguments(self, hello):
@@ -161,7 +162,7 @@ class SyncClientProtocol(JSONCommandProtocol):
 
     def sendHello(self):
         hello = {}
-        hello["username"] = self._client.getUsername()
+        hello["username"] = self._client.getRequestedUsername()
         password = self._client.getPassword()
         if password:
             hello["password"] = password
@@ -214,6 +215,9 @@ class SyncClientProtocol(JSONCommandProtocol):
                 if not self.hadFirstPlaylistIndex:
                     self.hadFirstPlaylistIndex = True
                     resetPosition = False
+                if self._client.shouldKeepLocalFile(values['index'], user):
+                    self._client.playlist.noteIndexWithoutSwitching(values['index'])
+                    continue
                 self._client.playlist.changeToPlaylistIndex(values['index'], user, resetPosition=resetPosition)
             elif command == "playlistChange":
                 self._client.playlist.changePlaylist(values['files'], values['user'])
@@ -293,6 +297,8 @@ class SyncClientProtocol(JSONCommandProtocol):
             position, paused, doSeek, setBy = self._extractStatePlaystateArguments(state)
         if "ping" in state:
             messageAge, latencyCalculation = self._handleStatePing(state)
+        if "userPositions" in state:
+            self._client.userPositions.update(state["userPositions"], messageAge)
         if position is not None and paused is not None and not self.clientIgnoringOnTheFly:
             self._client.updateGlobalState(position, paused, doSeek, setBy, messageAge)
         position, paused, doSeek, stateChange = self._client.getLocalState()
@@ -322,7 +328,13 @@ class SyncClientProtocol(JSONCommandProtocol):
                 self.serverIgnoringOnTheFly = 0
             if self.clientIgnoringOnTheFly:
                 state["ignoringOnTheFly"]["client"] = self.clientIgnoringOnTheFly
+        userPosition = self._client.getSharedPositionSample()
+        if userPosition:
+            state["userPosition"] = userPosition
         self.sendMessage({"State": state})
+
+    def getLatency(self):
+        return self._pingService.getRtt() or None
 
     def requestControlledRoom(self, room, password):
         self.sendSet({
@@ -727,7 +739,7 @@ class SyncServerProtocol(JSONCommandProtocol):
     def handleList(self, _):
         self.sendList()
 
-    def sendState(self, position, paused, doSeek, setBy, forced=False):
+    def sendState(self, position, paused, doSeek, setBy, forced=False, userPositions=None):
         if self._clientLatencyCalculationArrivalTime:
             processingTime = time.time() - self._clientLatencyCalculationArrivalTime
         else:
@@ -749,6 +761,8 @@ class SyncServerProtocol(JSONCommandProtocol):
                  "ping": ping,
                  "playstate": playstate,
                 }
+        if userPositions is not None:
+            state["userPositions"] = userPositions
         if forced:
             self.serverIgnoringOnTheFly += 1
         if self.serverIgnoringOnTheFly or self.clientIgnoringOnTheFly:
@@ -785,6 +799,8 @@ class SyncServerProtocol(JSONCommandProtocol):
             self._clientLatencyCalculation = state["ping"]["clientLatencyCalculation"] if "clientLatencyCalculation" in state["ping"] else 0
             self._clientLatencyCalculationArrivalTime = time.time()
             self._pingService.receiveMessage(latencyCalculation, clientRtt)
+        if "userPosition" in state:
+            self._watcher.setReportedPosition(state["userPosition"], self._pingService.getLastForwardDelay())
         if self.serverIgnoringOnTheFly == 0:
             self._watcher.updateState(position, paused, doSeek, self._pingService.getLastForwardDelay())
 

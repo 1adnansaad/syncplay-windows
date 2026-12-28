@@ -43,6 +43,7 @@ from syncplay.constants import PRIVACY_SENDHASHED_MODE, PRIVACY_DONTSEND_MODE, \
 from syncplay.messages import getMissingStrings, getMessage, isNoOSDMessage
 from syncplay.protocols import SyncClientProtocol
 from syncplay.watched import WatchedManager
+from syncplay.userPositions import UserPositions
 from syncplay.utils import isMacOS
 class SyncClientFactory(ClientFactory):
     def __init__(self, client, retry=constants.RECONNECT_RETRIES):
@@ -54,9 +55,32 @@ class SyncClientFactory(ClientFactory):
         self._timesTried = 0
         return SyncClientProtocol(self._client)
 
-    def stopRetrying(self):
+    def stopRetrying(self, error=None):
         self._client._reconnectingService.stopService()
+        self._client.setConnectionStatus(constants.CONNECTION_FAILED, error=error)
         self._client.ui.showErrorMessage(getMessage("disconnection-notification"))
+
+
+class LocalLoad(object):
+    """A file the user loaded for themselves (see SyncplayClient.loadLocalFile)."""
+    LOADING = "loading"  # The player has been told to open the file
+    HELD = "held"  # Open and paused while the room keeps playing
+    CATCHING_UP = "catchingUp"  # The user pressed play; seeking to the room position
+
+    def __init__(self, path, followsRoom=False):
+        self.path = path
+        self.followsRoom = followsRoom  # The first file. Only what the player does while starting is kept from the room
+        self.phase = self.LOADING
+        self.phaseSince = time.time()
+        self.pausedSince = None
+
+    def setPhase(self, phase):
+        self.phase = phase
+        self.phaseSince = time.time()
+
+    def isFor(self, path):
+        # Players may report the same path in a slightly different form
+        return utils.isSamePath(self.path, path) or os.path.basename(self.path) == os.path.basename(path)
 
 
 class SyncplayClient(object):
@@ -112,7 +136,19 @@ class SyncplayClient(object):
         self.lastPausedOnLeaveTime = None
         self.lastLeftUser = ""
         self.protocolFactory = SyncClientFactory(self)
+        self.connectionStatus = constants.CONNECTION_CONNECTING
+        self.connectionError = None  # Reason, if the status is CONNECTION_FAILED
+        self.connectionAttemptTime = time.time()  # When the current (or next) attempt starts
+        self._manualReconnectInProgress = False
+        self._rejoining = False  # From losing the connection until the state of the same room is known again
+        self._rejoinReadyState = None  # Readiness to restore once the state of the room is known
+        self._pendingRestorePosition = None  # Position to give back to a room the server has forgotten
+        self._localLoad = None
+        self._independentFilePath = None  # Last file chosen through loadLocalFile
+        self.userPositions = UserPositions()
         self.ui = UiManager(self, ui)
+        # Interfaces which show connection status etc. themselves opt in to quiet recovery and local loading
+        self.hasRoomUI = getattr(ui, "isRoomUI", False)
         self.userlist = SyncplayUserlist(self.ui, self)
         self._protocol = None
         """:type : SyncClientProtocol|None"""
@@ -122,6 +158,7 @@ class SyncplayClient(object):
         self.defaultRoom = config['room']
         self.playerPositionBeforeLastSeek = 0.0
         self.setUsername(config['name'])
+        self._requestedUsername = self.getUsername()
         self.setRoom(config['room'])
         if config['password']:
             config['password'] = hashlib.md5(config['password'].encode('utf-8')).hexdigest()
@@ -145,6 +182,7 @@ class SyncplayClient(object):
         self._lastGlobalUpdate = None
         self._globalPosition = 0.0
         self._globalPaused = 0.0
+        self._reconnectingService = None
         self._userOffset = 0.0
         self._speedChanged = False
         self.behindFirstDetected = None
@@ -182,6 +220,34 @@ class SyncplayClient(object):
             self._protocol.drop()
         self._protocol = None
 
+    def isLoggedIn(self):
+        return bool(self._protocol and self._protocol.logged)
+
+    def setConnectionStatus(self, status, retryDelay=0, error=None):
+        self.connectionStatus = status
+        self.connectionError = error
+        self.connectionAttemptTime = time.time() + retryDelay
+        self.ui.connectionStatusChanged()
+
+    def connectionWasLost(self, protocol):
+        if protocol is not self._protocol or not self._running:
+            return
+        self.userPositions.clear()
+        self._pendingRestorePosition = None
+        if not self.hasRoomUI:
+            return
+        self.stopAutoplayCountdown()
+        if protocol.logged:
+            self._rejoining = True
+            if self._rejoinReadyState is None:
+                self._rejoinReadyState = self.userlist.currentUser.isReady()
+            self.userlist.currentUser.setControllerStatus(False)  # Has to be confirmed by the server again
+            if self._config['pauseOnDisconnect']:
+                self.setPaused(True)
+
+    def getLatency(self):
+        return self._protocol.getLatency() if self.isLoggedIn() else None
+
     def initPlayer(self, player):
         self._player = player
         if not self._player.alertOSDSupported:
@@ -204,6 +270,7 @@ class SyncplayClient(object):
             return
         if self._player:
             self._player.askForStatus()
+        self._checkLocalLoadTimeout()
         self.checkIfConnected()
 
     def checkIfConnected(self):
@@ -249,6 +316,9 @@ class SyncplayClient(object):
 
     def updatePlayerStatus(self, paused, position):
         position -= self.getUserOffset()
+        if self._isDetachedFromRoom():
+            self._updateDetachedPlayerStatus(paused, position)
+            return
         pauseChange, seeked = self._determinePlayerStateChange(paused, position)
         positionBeforeSeek = self._playerPosition
         self._playerPosition = position
@@ -259,7 +329,7 @@ class SyncplayClient(object):
             and abs(position - currentLength) < constants.PLAYLIST_LOAD_NEXT_FILE_TIME_FROM_END_THRESHOLD
         ):
             self.playlist.advancePlaylistCheck()
-        elif pauseChange and "readiness" in self.serverFeatures and self.serverFeatures["readiness"]:
+        elif pauseChange and self.isLoggedIn() and "readiness" in self.serverFeatures and self.serverFeatures["readiness"]:
             if (
                 currentLength == 0 or currentLength == -1 or
                 not (
@@ -274,15 +344,204 @@ class SyncplayClient(object):
         playingCurrentIndex = not self.playlist._notPlayingCurrentIndex()
         if playingCurrentIndex:
             self.playlist.recordPlayedNearEOF(paused, position)
+        if self._lastPlayerUpdate:  # Keep the player position accurate while disconnected
+            self._lastPlayerUpdate = time.time()
         if self._lastGlobalUpdate:
             self._lastPlayerUpdate = time.time()
-            if (pauseChange or seeked) and self._protocol:
+            if (pauseChange or seeked) and self.isLoggedIn():
                 if self.recentlyRewound() or self._recentlyAdvanced():
                     self._protocol.sendState(self._globalPosition, self.getPlayerPaused(), False, None, True)
                     return
                 if seeked:
                     self.playerPositionBeforeLastSeek = self.getGlobalPosition()
                 self._protocol.sendState(self.getPlayerPosition(), self.getPlayerPaused(), seeked, None, True)
+
+    # Local loading: the user opens a file without that affecting anybody else in the room.
+    # While "detached" the state of the room is recorded but not applied to the player, the
+    # room is told its own state, and nothing the player does is passed on.
+
+    def _isDetachedFromRoom(self):
+        # Without a file there is nothing to report. The initial state of the player would start the clock of the room
+        nothingLoaded = self.hasRoomUI and not self.userlist.currentUser.file
+        return nothingLoaded or self._localLoad is not None or self._pendingRestorePosition is not None
+
+    def isHoldingLocalFile(self):
+        """True while a file loaded by the user is kept paused although the room is playing."""
+        return self._localLoad is not None and not self._localLoad.followsRoom
+
+    def isIndependentFile(self):
+        currentFile = self.userlist.currentUser.file
+        return bool(self._independentFilePath and currentFile and utils.isSamePath(self._independentFilePath, currentFile["path"]))
+
+    def loadLocalFile(self, path):
+        """Open a file paused in the player, for this user only."""
+        if self.playerIsNotReady():
+            self.ui.showErrorMessage(getMessage("player-not-ready-error"))
+            return False
+        if not os.path.isfile(path):
+            self.ui.showErrorMessage(getMessage("local-file-missing-error").format(path))
+            return False
+        currentFile = self.userlist.currentUser.file
+        alreadyOpen = bool(currentFile and utils.isSamePath(path, currentFile["path"]))
+        self._localLoad = LocalLoad(path)
+        self._independentFilePath = path
+        self._pendingRestorePosition = None
+        self.stopAutoplayCountdown()
+        if self.isLoggedIn() and self.serverFeatures.get("readiness"):
+            self.changeReadyState(False)
+        self._rejoinReadyState = None if self._rejoinReadyState is None else False
+        self._resetSpeed()
+        self.playlist.openedFile()
+        self.playlist.queuedIndexFilename = None
+        self._player.setPaused(True)
+        self._player.openFile(path)
+        if alreadyOpen:  # The player will not report a change of file
+            self._localLoad.setPhase(LocalLoad.HELD)
+        return True
+
+    def _resetSpeed(self):
+        if self._speedChanged:
+            self._player.setSpeed(1.00)
+            self._speedChanged = False
+
+    def _updateDetachedPlayerStatus(self, paused, position):
+        self._playerPosition = position
+        self._playerPaused = paused
+        self._lastPlayerUpdate = time.time()
+        load = self._localLoad
+        if load is None:
+            return
+        if load.phase == LocalLoad.CATCHING_UP:
+            if paused != self._globalPaused:
+                self._player.setPaused(self._globalPaused)
+            elif abs(position - self.getGlobalPosition()) < constants.SEEK_THRESHOLD:
+                self._rejoinPlayback()
+            return
+        if paused:
+            if load.pausedSince is None:
+                load.pausedSince = time.time()
+            if load.phase == LocalLoad.HELD:
+                self._endHoldIfRoomIsPaused()
+            return
+        pausedFor = time.time() - load.pausedSince if load.pausedSince else 0
+        load.pausedSince = None
+        if load.phase == LocalLoad.LOADING or pausedFor < constants.LOCAL_LOAD_SETTLE_TIME:
+            self._player.setPaused(True)
+            self._playerPaused = True
+        elif not self._lastGlobalUpdate:  # Disconnected, so there is no room state to follow
+            self._localLoad = None
+        else:
+            if self.isLoggedIn() and self.serverFeatures.get("readiness"):
+                self.changeReadyState(True, manuallyInitiated=False)
+            self._catchUpWithRoom()
+
+    def _endHoldIfRoomIsPaused(self):
+        pausedSince = self._localLoad.pausedSince
+        if (
+            self._lastGlobalUpdate and (self._globalPaused or self._localLoad.followsRoom) and
+            pausedSince and time.time() - pausedSince >= constants.LOCAL_LOAD_SETTLE_TIME
+        ):
+            self._catchUpWithRoom()
+
+    def _catchUpWithRoom(self):
+        """Stay detached until the player is where the room is, so that the seek is not taken for the user's."""
+        self._localLoad.setPhase(LocalLoad.CATCHING_UP)
+        if self._playerPaused != self._globalPaused:
+            self._player.setPaused(self._globalPaused)
+        elif abs(self.getPlayerPosition() - self.getGlobalPosition()) < constants.SEEK_THRESHOLD:
+            self._rejoinPlayback()
+            return
+        self.setPosition(self.getGlobalPosition())
+
+    def _rejoinPlayback(self):
+        self._localLoad = None
+        self.autoplayCheck()
+
+    def _checkLocalLoadTimeout(self):
+        load = self._localLoad
+        if load is None:
+            return
+        if load.phase == LocalLoad.LOADING and time.time() - load.phaseSince > constants.LOCAL_LOAD_TIMEOUT:
+            self._localLoad = None
+            self._independentFilePath = None
+            if not load.followsRoom:
+                self.ui.showErrorMessage(getMessage("local-file-not-opened-error").format(os.path.basename(load.path)))
+        elif load.phase == LocalLoad.CATCHING_UP and time.time() - load.phaseSince > constants.LOCAL_CATCH_UP_TIMEOUT:
+            self._localLoad = None
+
+    def _recordRoomState(self, position, paused):
+        self._globalPosition = position
+        self._globalPaused = paused
+        self._lastGlobalUpdate = time.time()
+
+    def _isForgottenRoom(self, position, paused, setBy):
+        """Whether this state is what a server sends for a room it has only just created."""
+        return setBy is None and paused and position < constants.SEEK_THRESHOLD
+
+    def _shouldRestorePosition(self, position, paused, setBy):
+        return (
+            self._rejoining and self._localLoad is None and self._isForgottenRoom(position, paused, setBy) and
+            self.userlist.currentUser.file is not None and self.getPlayerPosition() > constants.SEEK_THRESHOLD and
+            (not utils.RoomPasswordProvider.isControlledRoom(self.getRoom()) or bool(self.getControlledRoomPassword(self.getRoom())))
+        )
+
+    def _restoreRoomPosition(self):
+        position = self._pendingRestorePosition
+        self._pendingRestorePosition = None
+        if position is not None and self.isLoggedIn():
+            self._recordRoomState(position, True)
+            self._playerPosition = position
+            self._protocol.sendState(position, True, True, None, True)
+
+    def _finishRejoining(self):
+        """Called once both logged in and aware of the state of the room."""
+        self._rejoining = False
+        # Stay ready if the room is playing, but never let an old readiness start a paused room
+        readyState = bool(self._rejoinReadyState) and not self._globalPaused
+        self._rejoinReadyState = None
+        self._protocol.setReady(readyState, manuallyInitiated=False)
+        if not utils.RoomPasswordProvider.isControlledRoom(self.getRoom()) or self.userlist.currentUser.isController():
+            self._restoreRoomPosition()  # Otherwise once identified as operator
+
+    def _followRoomAfterRejoining(self):
+        """Go to where the room is now, rather than reporting an old position others would be rewound to."""
+        currentFile = self.userlist.currentUser.file
+        if self._player and currentFile and self._localLoad is None:
+            self._player.setPaused(self._globalPaused)
+            self._playerPaused = self._globalPaused
+            self._localLoad = LocalLoad(currentFile["path"])
+            self._catchUpWithRoom()
+
+    def shouldKeepLocalFile(self, index, username):
+        """Whether a playlist index is only being repeated after rejoining, and not chosen by somebody."""
+        if not self.isIndependentFile():
+            return False
+        return self._rejoining or (username == self.getUsername() and self.playlist.wasIndexRestored(index))
+
+    def getSharedPositionSample(self):
+        if not self.serverFeatures.get("userPositions") or not self._config['sharePlaybackPosition']:
+            return None
+        if not self.hasCurrentPlayerPosition():
+            return None
+        return {"position": round(max(0.0, self.getPlayerPosition()), 3), "paused": bool(self.getPlayerPaused())}
+
+    def hasCurrentPlayerPosition(self):
+        return bool(
+            self.userlist.currentUser.file and self._lastPlayerUpdate and
+            time.time() - self._lastPlayerUpdate < constants.USER_POSITION_EXPIRY)
+
+    def getOffsetOfUser(self, username):
+        """Seconds the user is ahead of (or, if negative, behind) this player. None if unknown."""
+        position = self.userPositions.getPosition(username)
+        if position is None or not self.isLoggedIn() or not self.hasCurrentPlayerPosition():
+            return None
+        return position - self.getPlayerPosition()
+
+    def getOffsetFromRoom(self):
+        """Seconds this player is ahead of (or, if negative, behind) the shared room position."""
+        if not self.isLoggedIn() or not self._lastGlobalUpdate or not self.hasCurrentPlayerPosition():
+            return None
+        return self.getPlayerPosition() - self.getGlobalPosition()
 
     def prepareToChangeToNewPlaylistItemAndRewind(self):
         self.ui.showDebugMessage("Preparing to change to new playlist index and rewind...")
@@ -360,6 +619,8 @@ class SyncplayClient(object):
         return pauseChange
 
     def getLocalState(self):
+        if self._isDetachedFromRoom() and self._lastGlobalUpdate:
+            return self.getGlobalPosition(), self._globalPaused, False, False
         paused = self.getPlayerPaused()
         if self._config['dontSlowDownWithMe']:
             position = self.getGlobalPosition()
@@ -404,7 +665,7 @@ class SyncplayClient(object):
         hideFromOSD = not constants.SHOW_SAME_ROOM_OSD
         self._player.setPaused(False)
         madeChangeOnPlayer = True
-        self.ui.showMessage(getMessage("unpause-notification").format(setBy), hideFromOSD)
+        self.ui.showMessage(getMessage("unpause-notification").format(setBy), hideFromOSD, kind=constants.NOTICE_ACTIVITY)
         return madeChangeOnPlayer
 
     def _serverPaused(self, setBy):
@@ -414,9 +675,9 @@ class SyncplayClient(object):
         self._player.setPaused(True)
         madeChangeOnPlayer = True
         if (self.lastLeftTime < time.time() - constants.OSD_DURATION) or hideFromOSD == True:
-            self.ui.showMessage(getMessage("pause-notification").format(setBy, utils.formatTime(self.getGlobalPosition())), hideFromOSD)
+            self.ui.showMessage(getMessage("pause-notification").format(setBy, utils.formatTime(self.getGlobalPosition())), hideFromOSD, kind=constants.NOTICE_ACTIVITY)
         else:
-            self.ui.showMessage(getMessage("left-paused-notification").format(self.lastLeftUser, setBy), hideFromOSD)
+            self.ui.showMessage(getMessage("left-paused-notification").format(self.lastLeftUser, setBy), hideFromOSD, kind=constants.NOTICE_ACTIVITY)
         return madeChangeOnPlayer
 
     def _serverSeeked(self, position, setBy):
@@ -428,7 +689,7 @@ class SyncplayClient(object):
         else:
             madeChangeOnPlayer = False
         message = getMessage("seek-notification").format(setBy, utils.formatTime(self.playerPositionBeforeLastSeek), utils.formatTime(position))
-        self.ui.showMessage(message, hideFromOSD)
+        self.ui.showMessage(message, hideFromOSD, kind=constants.NOTICE_ACTIVITY)
         return madeChangeOnPlayer
 
     def _slowDownToCoverTimeDifference(self, diff, setBy):
@@ -494,11 +755,27 @@ class SyncplayClient(object):
         madeChangeOnPlayer = False
         if not paused:
             position += messageAge
-        if self._player:
+        if self._pendingRestorePosition is not None and not (
+            self._isForgottenRoom(position, paused, setBy) or setBy == self.getUsername()
+        ):
+            self._pendingRestorePosition = None  # Somebody else got there first
+        elif self._pendingRestorePosition is None and self._shouldRestorePosition(position, paused, setBy):
+            self._pendingRestorePosition = self.getPlayerPosition()
+            self.setPaused(True)
+        if self._rejoining and not self._isDetachedFromRoom():
+            self._recordRoomState(position, paused)
+            self._followRoomAfterRejoining()
+        elif self._isDetachedFromRoom():
+            self._recordRoomState(position, paused)
+            if self._localLoad and self._localLoad.phase == LocalLoad.HELD:
+                self._endHoldIfRoomIsPaused()
+        elif self._player:
             madeChangeOnPlayer = self._changePlayerStateAccordingToGlobalState(position, paused, doSeek, setBy)
         if madeChangeOnPlayer:
             self.askPlayer()
         self._executePlaystateHooks(position, paused, doSeek, setBy, messageAge)
+        if self._rejoining and self.isLoggedIn():
+            self._finishRejoining()
 
     def getUserOffset(self):
         return self._userOffset
@@ -552,6 +829,8 @@ class SyncplayClient(object):
     def getGlobalPaused(self):
         if not self._lastGlobalUpdate:
             return True
+        if self._localLoad and self._localLoad.phase != LocalLoad.CATCHING_UP:
+            return True  # Players apply this to newly opened files
         return self._globalPaused
 
     def eofReportedByPlayer(self):
@@ -566,6 +845,14 @@ class SyncplayClient(object):
             filename = path
         if not path:
             return
+        isExpected = self._localLoad is not None and self._localLoad.isFor(path)
+        if self._localLoad and not isExpected:
+            if self._localLoad.phase == LocalLoad.LOADING:
+                return  # Late news about the file which is being replaced
+            self._localLoad = None  # The user has opened something else in the player
+        if isExpected and self._localLoad.phase == LocalLoad.LOADING:
+            self._localLoad.setPhase(LocalLoad.HELD)
+        isLocalLoad = isExpected and not self._localLoad.followsRoom
         try:
             size = os.path.getsize(path)
         except:
@@ -574,13 +861,26 @@ class SyncplayClient(object):
                 size = os.path.getsize(path)
             except:
                 size = 0
-        if not utils.isURL(path) and os.path.exists(path):
+        if not isLocalLoad and not utils.isURL(path) and os.path.exists(path):
             self.fileSwitch.notifyUserIfFileNotInMediaDirectory(filename, path)
+        if self.hasRoomUI and not isLocalLoad:
+            self._withdrawReadinessIfFileChanged(filename, path)
         filename, size = self.__executePrivacySettings(filename, size)
         self.userlist.currentUser.setFile(filename, duration, size, path)
         self.sendFile()
-        self.playlist.changeToPlaylistIndexFromFilename(filename)
+        self.ui.fileChanged()
+        if not self.isIndependentFile():
+            self.playlist.changeToPlaylistIndexFromFilename(filename)
         self.playlist.doubleCheckForWatchedPreviousFile()
+
+    def _withdrawReadinessIfFileChanged(self, filename, path):
+        """Being ready for one file says nothing about the next, unless the playlist moved everybody on."""
+        previousFile = self.userlist.currentUser.file
+        if (
+            previousFile and not utils.isSamePath(previousFile["path"], path) and self._globalPaused and
+            not self.playlist.isCurrentItem(filename) and self.isLoggedIn() and self.serverFeatures.get("readiness")
+        ):
+            self.changeReadyState(False)
 
     def setTrustedDomains(self, newTrustedDomains):
         from syncplay.ui.ConfigurationGetter import ConfigurationGetter
@@ -656,9 +956,12 @@ class SyncplayClient(object):
             self.playlist.loadPlaylistFromFile(filePath, resetPosition)
             return
 
+        isFirstFile = self.hasRoomUI and not self.userlist.currentUser.file
+        self._localLoad = LocalLoad(filePath, followsRoom=True) if isFirstFile else None
+        self._independentFilePath = None
         self.playlist.openedFile()
         self._player.openFile(filePath, resetPosition)
-        if resetPosition:
+        if resetPosition and not isFirstFile:  # The first file goes to where the room is, instead of rewinding everybody
             self.rewindFile()
             self.establishRewindDoubleCheck()
             self.lastRewindTime = time.time()
@@ -670,6 +973,8 @@ class SyncplayClient(object):
         self.playlist.loadCurrentPlaylistIndex()
 
     def setPlaylistIndex(self, index):
+        if not self.isLoggedIn():
+            return
         self._protocol.setPlaylistIndex(index)
         self.playlist.doubleCheckForWatchedPreviousFile()
 
@@ -765,6 +1070,10 @@ class SyncplayClient(object):
             random_number = random.randrange(1000, 9999)
             self.userlist.currentUser.username = "Anonymous" + str(random_number)  # Not localised as this would give away locale
 
+    def getRequestedUsername(self):
+        """The name to join with. The server may have changed it if an old connection still had it."""
+        return self._requestedUsername
+
     def getUsername(self):
         return self.userlist.currentUser.username
 
@@ -786,6 +1095,7 @@ class SyncplayClient(object):
         features["managedRooms"] = True
         features["persistentRooms"] = True
         features["setOthersReadiness"] = True
+        features["userPositions"] = True
 
         return features
 
@@ -797,6 +1107,11 @@ class SyncplayClient(object):
             password = roomSplit[2]
             self.storeControlPassword(roomName, password)
             self.ui.updateRoomName(roomName)
+        if roomName != self.userlist.currentUser.room:
+            self.userPositions.clear()
+            self._rejoining = False
+            self._rejoinReadyState = None
+            self._pendingRestorePosition = None
         self.userlist.currentUser.room = roomName
         if resetAutoplay:
             self.resetAutoPlayState()
@@ -828,9 +1143,13 @@ class SyncplayClient(object):
 
     def connected(self):
         self.lastConnectTime = time.time()
-        readyState = self._config['readyAtStart'] if self.userlist.currentUser.isReady() is None else self.userlist.currentUser.isReady()
-        self._protocol.setReady(readyState, manuallyInitiated=False)
+        if self._rejoining:
+            self.getUserList()
+        else:
+            readyState = self._config['readyAtStart'] if self.userlist.currentUser.isReady() is None else self.userlist.currentUser.isReady()
+            self._protocol.setReady(readyState, manuallyInitiated=False)
         self.reIdentifyAsController()
+        self.setConnectionStatus(constants.CONNECTION_CONNECTED)
         if self._config["loadPlaylistFromFile"]:
             self.playlist.loadPlaylistFromFile(self._config["loadPlaylistFromFile"])
             self._config["loadPlaylistFromFile"] = None
@@ -874,7 +1193,8 @@ class SyncplayClient(object):
         if self._player and self.userlist.currentUser.file:
             if position < 0:
                 position = 0
-                self._protocol.sendState(self.getPlayerPosition(), self.getPlayerPaused(), True, None, True)
+                if self.isLoggedIn() and not self._isDetachedFromRoom():
+                    self._protocol.sendState(self.getPlayerPosition(), self.getPlayerPaused(), True, None, True)
             self._player.setPosition(position)
 
     def setPaused(self, paused):
@@ -895,6 +1215,8 @@ class SyncplayClient(object):
             if self._config['sharedPlaylistEnabled'] and filePath is not None:
                 self.delayedLoadPath = filePath
                 filePath = ""
+            if self.hasRoomUI and filePath:
+                self._localLoad = LocalLoad(filePath, followsRoom=True)
             reactor.callLater(0.1, self._playerClass.run, self, self._config['playerPath'], filePath, self._config['playerArgs'], )
             self._playerClass = None
         self.protocolFactory = SyncClientFactory(self)
@@ -915,6 +1237,10 @@ class SyncplayClient(object):
         def retry(retries):
             # Use shared state reset method
             self._performRetryStateReset()
+            if self.hasRoomUI:
+                delay = min(0.1 * (2 ** min(retries, 10)), constants.ROOM_UI_MAX_RETRY_DELAY)
+                self.setConnectionStatus(constants.CONNECTION_WAITING, retryDelay=delay)
+                return delay
             if retries == 0:
                 self.onDisconnect()
             if retries > constants.RECONNECT_RETRIES:
@@ -938,6 +1264,8 @@ class SyncplayClient(object):
             return
 
         def failed(f):
+            if f.check(defer.CancelledError):  # Replaced by a manual reconnection
+                return
             reactor.callLater(0.1, self.ui.showErrorMessage, getMessage("connection-failed-notification"), True)
             reactor.callLater(0.1, self.stop, True)
 
@@ -951,6 +1279,8 @@ class SyncplayClient(object):
             return
         self._running = False
         self.destroyProtocol()
+        if self._reconnectingService:
+            self._reconnectingService.stopService()  # Or it could connect again before Syncplay has closed
         if self._player:
             self._player.drop()
 
@@ -969,33 +1299,42 @@ class SyncplayClient(object):
         self._lastGlobalUpdate = None
         self.ui.setSSLMode(False)
         self.playlistMayNeedRestoring = True
-        self.ui.showMessage(getMessage("reconnection-attempt-notification"))
+        self.ui.showMessage(getMessage("reconnection-attempt-notification"), noPlayer=self.hasRoomUI)
         self.reconnecting = True
 
     def manualReconnect(self):
         """
-        Trigger a manual reconnection by forcing the retry mechanism.
-        This performs the same steps as the automatic retry function.
+        Reconnect now instead of waiting for the next automatic attempt. Safe to call
+        repeatedly: at most one reconnection is in progress at a time.
         """
-        if not self._running or not hasattr(self, '_reconnectingService'):
+        if not self._running or self._reconnectingService is None:
             self.ui.showErrorMessage(getMessage("connection-failed-notification"))
             return
 
-        from twisted.internet import reactor
+        reactor.callFromThread(self._performManualReconnect)
 
-        def performReconnect():
-            # Apply the shared state reset logic
+    def _performManualReconnect(self):
+        attemptAge = time.time() - self.connectionAttemptTime
+        attemptInProgress = (
+            self.connectionStatus in (constants.CONNECTION_CONNECTING, constants.CONNECTION_WAITING) and
+            0 <= attemptAge < constants.MANUAL_RECONNECT_IGNORE_TIME)
+        if self._manualReconnectInProgress or attemptInProgress or not self._running:
+            return
+        self._manualReconnectInProgress = True
+        protocol = self._protocol
+        stopped = self._reconnectingService.stopService()
+        if protocol:
+            protocol.abort()  # A dead connection may never finish closing cleanly
+
+        def restart(_):
+            self._manualReconnectInProgress = False
+            if not self._running:
+                return
             self._performRetryStateReset()
-
-            # Stop current service and restart it to trigger reconnection
-            if self._reconnectingService and self._reconnectingService.running:
-                self._reconnectingService.stopService()
-
-            # Restart the service to trigger a reconnection attempt
+            self.setConnectionStatus(constants.CONNECTION_CONNECTING)
             self._reconnectingService.startService()
 
-        # Use callLater for threading purposes as suggested
-        reactor.callLater(0.1, performReconnect)
+        defer.maybeDeferred(lambda: stopped).addBoth(restart)
 
     def requireServerFeature(featureRequired):
         def requireServerFeatureDecorator(f):
@@ -1025,9 +1364,13 @@ class SyncplayClient(object):
 
     @requireServerFeature("setOthersReadiness")
     def setOthersReadiness(self, username, newReadyStatus):
+        if not self.isLoggedIn():
+            return
         self._protocol.setReady(newReadyStatus, True, username)
 
     def sendFeaturesUpdate(self, features):
+        if not self.isLoggedIn():
+            return
         self._protocol.sendFeaturesUpdate(features)
 
     def changePlaylistEnabledState(self, newState):
@@ -1075,6 +1418,8 @@ class SyncplayClient(object):
             return False
 
     def autoplayConditionsMet(self):
+        if self.hasRoomUI and (not self.isLoggedIn() or self._isDetachedFromRoom() or not self.userlist.currentUser.file):
+            return False
         if self.seamlessMusicOveride():
             self.setPaused(False)
         recentlyAdvanced = self._recentlyAdvanced()
@@ -1093,9 +1438,15 @@ class SyncplayClient(object):
             self.autoplayTimeLeft = constants.AUTOPLAY_DELAY
             self.autoplayTimer.start(1)
 
+    def cancelAutoplayCountdown(self):
+        """Cancelling also withdraws readiness, as everybody's client runs its own countdown."""
+        self.stopAutoplayCountdown()
+        self.changeReadyState(False)
+
     def stopAutoplayCountdown(self):
         if self.autoplayTimer.running:
             self.autoplayTimer.stop()
+            self.ui.autoplayCountdownChanged(None)
         self.autoplayTimeLeft = constants.AUTOPLAY_DELAY
 
     def autoplayCountdown(self):
@@ -1104,6 +1455,7 @@ class SyncplayClient(object):
             return
         allReadyMessage = getMessage("all-users-ready").format(self.userlist.readyUserCount())
         autoplayingMessage = getMessage("autoplaying-notification").format(int(self.autoplayTimeLeft))
+        self.ui.autoplayCountdownChanged(int(self.autoplayTimeLeft))
         countdownMessage = "{}{}{}".format(allReadyMessage, self._player.osdMessageSeparator, autoplayingMessage)
         self.ui.showOSDMessage(countdownMessage, 1, OSDType=constants.OSD_ALERT, mood=constants.MESSAGE_GOODNEWS)
         if self.autoplayTimeLeft <= 0:
@@ -1119,6 +1471,8 @@ class SyncplayClient(object):
 
     @requireServerFeature("readiness")
     def toggleReady(self, manuallyInitiated=True):
+        if not self.isLoggedIn():
+            return
         self._protocol.setReady(not self.userlist.currentUser.isReady(), manuallyInitiated)
 
     @requireServerFeature("readiness")
@@ -1148,6 +1502,8 @@ class SyncplayClient(object):
 
     @requireServerFeature("managedRooms")
     def createControlledRoom(self, roomName):
+        if not self.isLoggedIn():
+            return
         controlPassword = utils.RandomStringGenerator.generate_room_password()
         self.lastControlPasswordAttempt = controlPassword
         self._protocol.requestControlledRoom(roomName, controlPassword)
@@ -1166,6 +1522,8 @@ class SyncplayClient(object):
             return ""
 
     def identifyAsController(self, controlPassword):
+        if not self.isLoggedIn():
+            return
         controlPassword = self.stripControlPassword(controlPassword)
         self.ui.showMessage(getMessage("identifying-as-controller-notification").format(controlPassword))
         self.lastControlPasswordAttempt = controlPassword
@@ -1173,6 +1531,7 @@ class SyncplayClient(object):
 
     def controllerIdentificationError(self, username, room):
         if username == self.getUsername():
+            self._pendingRestorePosition = None
             self.ui.showErrorMessage(getMessage("failed-to-identify-as-controller-notification").format(username))
 
     def controllerIdentificationSuccess(self, username, roomname):
@@ -1182,6 +1541,7 @@ class SyncplayClient(object):
             self.ui.showMessage(getMessage("authenticated-as-controller-notification").format(username), hideFromOSD)
             if username == self.userlist.currentUser.username:
                 self.storeControlPassword(roomname, self.lastControlPasswordAttempt)
+                self._restoreRoomPosition()
         self.ui.userListChange()
 
     def storeControlPassword(self, room, password):
@@ -1447,13 +1807,13 @@ class SyncplayUserlist(object):
             hideFromOSD = not showOnOSD
             if not file_:
                 message = getMessage("room-join-notification").format(username, room)
-                self.ui.showMessage(message, hideFromOSD)
+                self.ui.showMessage(message, hideFromOSD, kind=constants.NOTICE_JOIN if self.isRoomSame(room) else None)
             else:
                 duration = utils.formatTime(file_['duration'])
                 message = getMessage("playing-notification").format(username, file_['name'], duration)
                 if self.currentUser.room != room or self.currentUser.username == username:
                     message += getMessage("playing-notification/room-addendum").format(room)
-                self.ui.showMessage(message, hideFromOSD)
+                self.ui.showMessage(message, hideFromOSD, kind=constants.NOTICE_ACTIVITY if self.isRoomSame(room) else None)
                 if username == self.currentUser.username:
                     self._client.watched.maybeShowPlaylistWarningNotificationForFilename(self._client.playlist, file_['name'])
                 if self.currentUser.file and not self.currentUser.isFileSame(file_) and self.currentUser.room == room:
@@ -1512,15 +1872,19 @@ class SyncplayUserlist(object):
 
     def removeUser(self, username):
         hideFromOSD = not constants.SHOW_DIFFERENT_ROOM_OSD
+        kind = None
+        self._client.userPositions.forget(username)
         if username in self._users:
             user = self._users[username]
             if user.room:
                 if self.isRoomSame(user.room):
                     hideFromOSD = not constants.SHOW_SAME_ROOM_OSD
+                    kind = constants.NOTICE_LEAVE
         if username in self._users:
             self._users.pop(username)
-            message = getMessage("left-notification").format(username)
-            self.ui.showMessage(message, hideFromOSD)
+            # The server does not say whether somebody chose to leave or lost their connection
+            messageName = "left-or-disconnected-notification" if self._client.hasRoomUI else "left-notification"
+            self.ui.showMessage(getMessage(messageName).format(username), hideFromOSD, kind=kind)
             self._client.lastLeftTime = time.time()
             self._client.lastLeftUser = username
         self.userListChange()
@@ -1733,6 +2097,20 @@ class UiManager(object):
         self.lastAlertOSDEndTime = None
         self.lastError = ""
 
+    def _callHook(self, name, *args):
+        """Call an optional method, which not every interface has."""
+        hook = getattr(self.__ui, name, None)
+        return hook(*args) if hook else None
+
+    def connectionStatusChanged(self):
+        self._callHook("connectionStatusChanged")
+
+    def autoplayCountdownChanged(self, secondsLeft):
+        self._callHook("autoplayCountdownChanged", secondsLeft)
+
+    def fileChanged(self):
+        self._callHook("fileChanged")
+
     def getUIMode(self):
         return self.__ui.uiMode
 
@@ -1757,16 +2135,23 @@ class UiManager(object):
 
     def showChatMessage(self, username, userMessage):
         messageString = "<{}> {}".format(username, userMessage)
-        if self._client._player.chatOSDSupported and self._client._config["chatOutputEnabled"]:
+        if self._callHook("showChatMessage", username, userMessage):
+            return  # Shown on top of the player by the interface
+        if not self._client._player:
+            pass
+        elif self._client._player.chatOSDSupported and self._client._config["chatOutputEnabled"]:
             self._client._player.displayChatMessage(username, userMessage)
         else:
             self.showOSDMessage(messageString, duration=constants.OSD_DURATION)
-        self.__ui.showMessage(messageString)
+        if not self._client.hasRoomUI:
+            self.__ui.showMessage(messageString)
 
     def setSSLMode(self, sslMode, sslInformation=""):
         self.__ui.setSSLMode(sslMode, sslInformation)
 
-    def showMessage(self, message, noPlayer=False, noTimestamp=False, OSDType=constants.OSD_NOTIFICATION, mood=constants.MESSAGE_NEUTRAL, isMotd=False):
+    def showMessage(self, message, noPlayer=False, noTimestamp=False, OSDType=constants.OSD_NOTIFICATION, mood=constants.MESSAGE_NEUTRAL, isMotd=False, kind=None):
+        if kind:
+            self._callHook("showNotice", kind, message)
         if not noPlayer:
             self.showOSDMessage(message, duration=constants.OSD_DURATION, OSDType=OSDType, mood=mood)
         self.__ui.showMessage(message, noTimestamp=noTimestamp, isMotd=isMotd)
@@ -1785,6 +2170,8 @@ class UiManager(object):
         if OSDType == constants.OSD_ALERT and not constants.SHOW_OSD_WARNINGS and not self._client.autoplayTimerIsRunning():
             return
         if not self._client._player:
+            return
+        if constants.SHOW_OSD and self._callHook("showOverlayMessage", message, duration, OSDType, mood):
             return
         if constants.SHOW_OSD and self._client and self._client._player:
             if not self._client._player.alertOSDSupported:
@@ -1807,7 +2194,7 @@ class UiManager(object):
         self.__ui.setControllerStatus(username, isController)
 
     def showErrorMessage(self, message, criticalerror=False):
-        if message != self.lastError:  # Avoid double call bug
+        if message != self.lastError or self._client.hasRoomUI:  # Avoid double call bug
             self.lastError = message
             self.__ui.showErrorMessage(message, criticalerror)
 
@@ -1835,7 +2222,8 @@ class UiManager(object):
 
 class SyncplayPlaylist():
     def __init__(self, client):
-        self.queuedIndex = None
+        self.queuedIndexFilename = None
+        self._restoredIndex = None
         self._client = client
         self._ui = self._client.ui
         self._previousPlaylist = None
@@ -2115,6 +2503,7 @@ class SyncplayPlaylist():
             files = self._playlist.copy()
             self._client._protocol and self._client._protocol.setPlaylist(files)
             self._client._protocol and self._client._protocol.setPlaylistIndex(self._playlistIndex)
+            self._restoredIndex = self._playlistIndex
             return
         self.queuedIndexFilename = None
         self._client.playlistMayNeedRestoring = False
@@ -2185,8 +2574,24 @@ class SyncplayPlaylist():
         return self._previousPlaylist is not None and currentPlaylist != self._previousPlaylist
 
     def loadCurrentPlaylistIndex(self):
-        if self._notPlayingCurrentIndex():
+        if self._notPlayingCurrentIndex() and not self._client.isIndependentFile():
             self.switchToNewPlaylistIndex(self._playlistIndex)
+
+    def isCurrentItem(self, filename):
+        index = self._playlistIndex
+        return index is not None and 0 <= index < len(self._playlist) and self._playlist[index] == filename
+
+    def wasIndexRestored(self, index):
+        """True once for the server's confirmation of an index this client restored after reconnecting."""
+        restored = index is not None and index == self._restoredIndex
+        if restored:
+            self._restoredIndex = None
+        return restored
+
+    def noteIndexWithoutSwitching(self, index):
+        if index is not None and self._playlist and 0 <= index < len(self._playlist):
+            self._playlistIndex = index
+            self._ui.setPlaylistIndexFilename(self._playlist[index])
 
     @needsSharedPlaylistsEnabled
     def advancePlaylistCheck(self):

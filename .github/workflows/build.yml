@@ -36,6 +36,9 @@ jobs:
           python3 -c "from PySide2.QtCore import __version__; print(__version__)"
           python3 -c "from PySide2.QtCore import QLibraryInfo; print(QLibraryInfo.location(QLibraryInfo.LibrariesPath))"
 
+      - name: Run tests
+        run: python -m unittest discover -s tests -t .
+
       - name: Build
         run: |
           $ver = (findstr version .\syncplay\__init__.py).split("'")[1]
@@ -96,6 +99,9 @@ jobs:
           python3 -c "from PySide6.QtCore import QLibraryInfo; print(QLibraryInfo.path(QLibraryInfo.LibrariesPath))"
           python3 -c "import py2exe; print(py2exe.__version__)"
           
+
+      - name: Run tests
+        run: python -m unittest discover -s tests -t .
 
       - name: Build
         run: |

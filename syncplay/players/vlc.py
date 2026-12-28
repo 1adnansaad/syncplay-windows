@@ -111,6 +111,7 @@ class VlcPlayer(BasePlayer):
     chatOSDSupported = False
     alertOSDSupported = True
     osdMessageSeparator = "; "
+    volumeSupported = True
 
     RE_ANSWER = re.compile(constants.VLC_ANSWER_REGEX)
     SLAVE_ARGS = constants.VLC_SLAVE_ARGS
@@ -131,6 +132,7 @@ class VlcPlayer(BasePlayer):
         self._previousPreviousPosition = -2
         self._previousPosition = -1
         self._position = 0
+        self._volume = None
         try:  # Hack to fix locale issue without importing locale library
             self.radixChar = "{:n}".format(1.5)[1:2]
             if self.radixChar == "" or self.radixChar == "1" or self.radixChar == "5":
@@ -220,6 +222,19 @@ class VlcPlayer(BasePlayer):
             self._listener.sendLine('display-osd: {}, {}, {}'.format('top-right', duration, message))
         else:
             self._listener.sendLine('display-secondary-osd: {}, {}, {}'.format('center', duration, message))
+
+    def getProcessId(self):
+        return self._listener.getProcessId() if self._listener else None
+
+    def setVolume(self, value):
+        self._volume = value
+        self._listener.sendLine("set-volume: {}".format(int(value)))
+
+    def getVolume(self):
+        return self._volume
+
+    def refreshVolume(self):
+        self._listener.sendLine("get-volume")
 
     def setSpeed(self, value):
         self._listener.sendLine("set-rate: {:.2n}".format(value))
@@ -343,6 +358,8 @@ class VlcPlayer(BasePlayer):
                 self.drop(getMessage("vlc-failed-versioncheck"))
             self._lastVLCPositionUpdate = time.time()
             self._positionAsk.set()
+        elif name == "volume":
+            self._volume = int(value)
         elif name == "filename":
             self._filechanged = True
             self._filename = value
@@ -541,6 +558,9 @@ class VlcPlayer(BasePlayer):
                     self.__playerController.drop()
                     break
             out.close()
+
+        def getProcessId(self):
+            return self.__process.pid
 
         def sendLine(self, line):
             self.reactor.callFromThread(self._factory.protocol.sendLine, line)

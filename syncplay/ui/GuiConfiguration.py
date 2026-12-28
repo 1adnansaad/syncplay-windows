@@ -1498,6 +1498,8 @@ class ConfigDialog(QtWidgets.QDialog):
         settings.clear()
         settings = QSettings("Syncplay", "MainWindow")
         settings.clear()
+        settings = QSettings("Syncplay", "RoomWindow")
+        settings.clear()
         settings = QSettings("Syncplay", "Interface")
         settings.beginGroup("Update")
         settings.setValue("lastChecked", None)

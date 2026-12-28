@@ -1,0 +1,75 @@
+# Room window and player overlay (Windows)
+
+On Windows, joining a room opens a single window: a media browser on the left, the room (people, Ready button, chat) on
+the right. The video stays in your own player. Startup, server and room selection, the command line, macOS and Linux
+work as before.
+
+## Using it
+
+- **Load a file:** double-click it. It opens paused and only for you. Nobody else is asked to find it, and the shared
+  playlist does not change. If the room is already playing, press Play to join in at the room's position.
+- **Shared playlist:** right-click a file and choose *Add to shared playlist*, or drag it to the *Playlist* tab.
+- **Ready:** the large button. Loading another file withdraws it.
+- **Everything else** (streams, seeking, offsets, operator rooms, media directories, help): the **…** menu.
+- **Technical messages** are in the *Log* tab, not in the chat.
+- Narrow windows show one side at a time, with *Media* and *Room* buttons to switch.
+
+### Time differences
+
+The time beside each name is that person's position compared to yours: `-00:05` is five seconds behind you, `+00:12` is
+twelve seconds ahead. Green is up to 1 second, amber up to 5, red above that. A dash means it is not known.
+
+### Overlay
+
+Status is shown at the top right of the player and chat at the bottom left. It stays while paused, typing or
+reconnecting; otherwise it is shown for 3 seconds and fades over 2. Mouse clicks go through it to the player.
+
+### Shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl+Shift+O | Turn the overlay on or off |
+| Ctrl+Shift+Tab | Show the overlay for a moment |
+| Ctrl+Shift+C | Chat on top of the player (Enter sends, Escape closes) |
+| Ctrl+Shift+R | Reconnect now |
+| Ctrl+Shift+Y | Ready or not ready |
+| Ctrl+Shift+S | Show or hide the window |
+
+They only work while the player or Syncplay is in front, because browsers use some of the same keys. This, the keys, the
+fade times, *pause when the connection is lost* and *share my playback position* are under the gear button. A hidden
+window can always be brought back with the Syncplay icon beside the clock.
+
+### Losing the connection
+
+The player carries on, and Syncplay reconnects by itself. If the server was restarted, the room comes back paused at your
+position instead of at the beginning. You have to press Ready again unless the room is still playing.
+
+## Servers
+
+Individual time differences need a server with the `userPositions` feature, which is part of `syncplayServer.py` in this
+version. Restart the server with it to upgrade; there is nothing to configure. With older servers, including public ones
+until they are upgraded, everything else works, people are shown with a dash, and *You vs room* compares you with the room.
+Older clients can use upgraded servers and are shown with a dash.
+
+The extension: both sides list `userPositions` in the features of `Hello`. The client adds
+`"userPosition": {"position": seconds, "paused": bool}` to the `State` messages it sends anyway. The server adds
+`"userPositions": {name: {"position", "paused", "age"}}` to its `State` messages, only for people in the same room and only
+to clients which know the feature. Samples expire after 5 seconds. No file names or paths are part of this.
+
+## Limits
+
+- An overlay cannot be shown over exclusive fullscreen. VLC's normal fullscreen is not exclusive and works.
+- The volume slider is only available for VLC.
+- The overlay for mpv, mpv.net and MPC is written but has not been tried. If their window is not found, messages
+  appear in the player as before.
+
+## To do
+
+- Try the overlay, loading paused and chat with mpv, mpv.net and MPC-HC/BE. Add the volume for mpv.
+- Build and try the installer (`buildPy2exe.py` needs NSIS for it; the build on GitHub has it).
+- Translate the new texts. Other languages show them in English.
+
+## Tests
+
+`python -m unittest discover -s tests -t .` runs real clients against a real server in memory. The tests of the window
+use Qt without a screen and only run on Windows.

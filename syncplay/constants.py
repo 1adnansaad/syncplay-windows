@@ -124,6 +124,33 @@ WATCHED_CHECKQUEUE_INTERVAL = 1.0 # Secs
 WATCHED_PLAYERWAIT_INTERVAL = 0.1 # Secs
 WATCHED_PLAYERWAIT_MAXRETRIES = 80
 
+# Playback positions shared between users (see userPositions.py)
+USER_POSITION_EXPIRY = 5.0  # Secs - samples older than this are treated as unavailable
+USER_POSITION_MAX = 10000000  # Secs - anything above this is rejected as invalid
+
+# Files loaded with SyncplayClient.loadLocalFile (i.e. without affecting the room)
+LOCAL_LOAD_TIMEOUT = 20.0  # Secs - how long to wait for the player to report the new file
+LOCAL_LOAD_SETTLE_TIME = 1.0  # Secs - how long the player must have been paused before an unpause counts as the user's
+LOCAL_CATCH_UP_TIMEOUT = 5.0  # Secs - how long the player gets to seek to the room position
+
+# Overlay on top of the player (both can be changed by the user)
+OVERLAY_HOLD_TIME = 3.0  # Secs - fully visible after the last event
+OVERLAY_FADE_TIME = 2.0  # Secs - then fades to nothing over this long
+
+# Kinds of messages which belong next to the chat, as opposed to in a log
+NOTICE_JOIN = "join"
+NOTICE_LEAVE = "leave"
+NOTICE_ACTIVITY = "activity"
+NOTICE_SYSTEM = "system"
+
+# Connection status
+CONNECTION_CONNECTING = "connecting"
+CONNECTION_CONNECTED = "connected"
+CONNECTION_WAITING = "waiting"  # Lost, will retry automatically
+CONNECTION_FAILED = "failed"  # Lost, will not retry automatically
+ROOM_UI_MAX_RETRY_DELAY = 30.0  # Secs - the room window retries for as long as it is open
+MANUAL_RECONNECT_IGNORE_TIME = 5.0  # Secs - an attempt this recent is not restarted by a further click
+
 # Usually there's no need to adjust these
 DOUBLE_CHECK_REWIND = True
 LAST_PAUSED_DIFF_THRESHOLD = 2

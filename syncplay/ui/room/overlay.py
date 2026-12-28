@@ -1,0 +1,413 @@
+"""Room status and chat on top of the window of the player.
+
+Each surface is a window of its own, placed directly above the player in the order of windows, so that
+other programs cover it just like they cover the player. The player does not own the surfaces, since that
+would tie the input of both processes together and let a hanging player freeze Syncplay.
+"""
+import time
+
+from syncplay import constants
+from syncplay.messages import getMessage
+from syncplay.ui.room import logic, theme, winapi
+from syncplay.vendor.Qt import QtCore, QtGui, QtWidgets
+from syncplay.vendor.Qt.QtCore import Qt
+
+MARGIN = 20
+WIDTH = 300
+CHAT_WIDTH = 420
+MAX_PEOPLE = 8
+CHAT_LINES = 5
+CHAT_AGE = 60  # Seconds for which messages are repeated when the overlay comes back
+SMALLEST_PLAYER = 320, 180
+SEARCH_INTERVAL = 1.0
+
+
+class Surface(QtWidgets.QWidget):
+    def __init__(self, width, interactive=False, focusable=False):
+        flags = Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+        if not interactive:
+            flags |= Qt.WindowTransparentForInput
+        if not focusable:
+            flags |= Qt.WindowDoesNotAcceptFocus
+        super(Surface, self).__init__(None, flags)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setWindowTitle("Syncplay")
+        self.preferredWidth = width
+        self.column = QtWidgets.QVBoxLayout(self)
+        self.column.setContentsMargins(14, 10, 14, 10)
+        self.column.setSpacing(4)
+        self.setStyleSheet(
+            "QWidget {{ color: white; font-size: 14px; }} QLineEdit {{ background: #202020; border: 1px solid #8a8a8a; "
+            "border-bottom: 2px solid {accent}; border-radius: 4px; padding: 6px; }}"
+            "QPushButton {{ background: #3a3a3a; border: 1px solid #8a8a8a; border-radius: 4px; padding: 6px 12px; }}"
+            "QPushButton:hover {{ background: #505050; }}".format(accent=theme.OVERLAY_ACCENT))
+
+    def paintEvent(self, event):
+        # A style sheet does not paint the background of a translucent window
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.setPen(QtGui.QColor(255, 255, 255, 40))
+        painter.setBrush(QtGui.QColor(18, 18, 18, 215))
+        painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 10, 10)
+
+    def text(self, bold=False):
+        label = QtWidgets.QLabel()
+        label.setWordWrap(True)
+        font = label.font()
+        font.setBold(bold)
+        label.setFont(font)
+        self.column.addWidget(label)
+        return label
+
+    def sizeFor(self, width):
+        self.column.activate()
+        height = self.column.heightForWidth(width) if self.column.hasHeightForWidth() else self.column.sizeHint().height()
+        return width, max(height, self.column.minimumSize().height())
+
+
+def coloured(text, colour, bold=False):
+    """The only place where the overlay makes markup, so everything has to be escaped here."""
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", " ")
+    return '<span style="color:{}{}">{}</span>'.format(colour, ";font-weight:600" if bold else "", text)
+
+
+class ChatInput(QtWidgets.QLineEdit):
+    """Closes when the key is released, because the player would otherwise still receive the release or a repeat."""
+    submitted = QtCore.Signal(str)
+    dismissed = QtCore.Signal()
+
+    def __init__(self):
+        super(ChatInput, self).__init__()
+        self._closingKey = None
+
+    def keyPressEvent(self, event):
+        if self._closingKey is not None:
+            return
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Escape):
+            if not event.isAutoRepeat():
+                self._closingKey = event.key()
+                if event.key() != Qt.Key_Escape and self.text().strip():
+                    self.submitted.emit(self.text())
+            return
+        super(ChatInput, self).keyPressEvent(event)
+
+    def keyReleaseEvent(self, event):
+        if event.key() == self._closingKey and not event.isAutoRepeat():
+            self._closingKey = None
+            self.dismissed.emit()
+        else:
+            super(ChatInput, self).keyReleaseEvent(event)
+
+    def keepOpen(self):
+        self._closingKey = None
+
+
+class Overlay(QtCore.QObject):
+    attachmentChanged = QtCore.Signal()
+
+    def __init__(self, session, config):
+        super(Overlay, self).__init__()
+        self.session = session
+        self.visibility = logic.OverlayVisibility(
+            config["overlayEnabled"], config["overlayHoldTime"], config["overlayFadeTime"])
+        self.playerWindow = None
+        self.playerProcesses = set()
+        self._playerProcess = None
+        self._hooks = []
+        self._lastSearch = 0
+        self._message = None  # (text, until)
+        self._lastNotice = None
+        self._shownStatus = self._shownChat = None
+        self._wasPaused = None
+
+        self.status = Surface(WIDTH)
+        self.title = self.status.text(bold=True)
+        self.connection = self.status.text()
+        self.people = self.status.text()
+        self.message = self.status.text()
+        self.actions = Surface(WIDTH, interactive=True)
+        self.reconnectButton = QtWidgets.QPushButton(getMessage("room-reconnect-now"))
+        self.reconnectButton.setFocusPolicy(Qt.NoFocus)
+        self.reconnectButton.clicked.connect(session.reconnect)
+        self.actions.column.addWidget(self.reconnectButton)
+        self.chat = Surface(CHAT_WIDTH)
+        self.lines = self.chat.text()
+        self.entry = Surface(CHAT_WIDTH, interactive=True, focusable=True)
+        self.input = ChatInput()
+        self.input.setAccessibleName(getMessage("room-chat-placeholder"))
+        self.input.submitted.connect(self._send)
+        self.input.dismissed.connect(lambda: self.closeChat())
+        self.entry.column.addWidget(self.input)
+        self.surfaces = (self.status, self.actions, self.chat, self.entry)
+        self._handles = tuple(int(surface.winId()) for surface in self.surfaces)
+
+        self._fadeTimer = QtCore.QTimer(self)
+        self._fadeTimer.setSingleShot(True)
+        self._fadeTimer.setTimerType(Qt.PreciseTimer)
+        self._fadeTimer.timeout.connect(self._show)
+        session.ticked.connect(self._tick)
+        session.changed.connect(self._show)
+        session.connectionChanged.connect(self._connectionChanged)
+        session.countdownChanged.connect(self._countdownChanged)
+        session.entryAdded.connect(self._entryAdded)
+        session.historyReplaced.connect(lambda: self.reveal())
+        QtWidgets.QApplication.instance().focusWindowChanged.connect(self._focusChanged)
+
+    # Settings and requests from outside
+
+    def configure(self, enabled, hold, fade):
+        self.visibility.hold, self.visibility.fade = hold, fade
+        if enabled != self.visibility.enabled:
+            self.visibility.setEnabled(enabled, time.monotonic())
+            if not enabled:
+                self.closeChat()
+        self._show()
+
+    def reveal(self):
+        self.visibility.reveal(time.monotonic())
+        self._show()
+
+    def isUsable(self):
+        """Whether the user sees what is shown here, so that the player does not have to show it as well."""
+        return self.visibility.enabled and self.playerWindow is not None and winapi.isShown(self.playerWindow)
+
+    def showMessage(self, text, duration):
+        """Messages Syncplay would otherwise show in the player."""
+        if not self.isUsable():
+            return False
+        if text != self._lastNotice:  # Those are shown with the chat
+            isNew = self._message is None or self._message[0] != text
+            self._message = (text, time.monotonic() + duration)
+            if isNew:  # Some are repeated every second
+                self.reveal()
+        self._lastNotice = None
+        return True
+
+    def openChat(self):
+        if not self.visibility.enabled or not self._findPlayer(force=True) or not winapi.isShown(self.playerWindow):
+            return False
+        self.input.setMaxLength(constants.MAX_CHAT_MESSAGE_LENGTH)
+        self._updateInput()
+        self.visibility.stayWhile("typing", True, time.monotonic())
+        self._show()
+        winapi.activate(self._handles[3])
+        self.entry.activateWindow()
+        self.input.setFocus()
+        return True
+
+    def closeChat(self, returnFocus=True):
+        if not self.entry.isVisible():
+            return
+        hadFocus = winapi.foregroundWindow() == self._handles[3]
+        if returnFocus and hadFocus and self.playerWindow:
+            winapi.activate(self.playerWindow)  # Before hiding, as Windows would otherwise pick a window
+        self.input.keepOpen()
+        self.entry.hide()
+        self.visibility.stayWhile("typing", False, time.monotonic())
+        self._show()
+
+    def _send(self, text):
+        if self.session.sendChat(text):
+            self.input.clear()
+        else:
+            self.input.keepOpen()
+
+    def _focusChanged(self, window):
+        if self.entry.isVisible() and window is not self.entry.windowHandle():
+            # Later, as this also happens briefly while the input is being activated
+            QtCore.QTimer.singleShot(150, self._closeWithoutFocus)
+
+    def _closeWithoutFocus(self):
+        if self.entry.isVisible() and winapi.foregroundWindow() != self._handles[3]:
+            self.closeChat(returnFocus=False)
+
+    # Events
+
+    def _tick(self):
+        self._findPlayer()
+        now = time.monotonic()
+        paused = self.session.hasFile() and self.session.isPaused()
+        self.visibility.stayWhile("paused", paused, now)
+        self.visibility.stayWhile("reconnecting", self.session.needsReconnecting(), now)
+        self._show()
+
+    def _connectionChanged(self):
+        self._updateInput()
+        self._tick()
+
+    def _countdownChanged(self):
+        if self.session.countdown is not None:
+            self.reveal()
+        self._show()
+
+    def _entryAdded(self, entry):
+        self._lastNotice = entry.text if entry.kind else None
+        self.reveal()
+
+    def _updateInput(self):
+        self.input.setPlaceholderText(getMessage(
+            "room-overlay-chat-placeholder" if self.session.canChat() else
+            "room-chat-disabled" if self.session.isConnected() else "room-chat-offline"))
+
+    # Following the player
+
+    def _findPlayer(self, force=False):
+        now = time.monotonic()
+        if not force and self.playerWindow and winapi.user32.IsWindow(self.playerWindow) and now < self._lastSearch + SEARCH_INTERVAL:
+            return True
+        if not force and now < self._lastSearch + SEARCH_INTERVAL / 2:
+            return bool(self.playerWindow)
+        self._lastSearch = now
+        player = self.session.client._player if self.session.client else None
+        window = player.getWindowHandle() if player else None
+        process = player.getProcessId() if player else None
+        if process is None and window:
+            process = winapi.windowProcess(window)
+        processes = winapi.processTree(process) if process else set()
+        found = window if window and winapi.user32.IsWindow(window) else winapi.findPlayerWindow(processes)
+        if found is None and self.playerWindow and winapi.user32.IsWindow(self.playerWindow):
+            found = self.playerWindow  # E.g. minimized
+        if process != self._playerProcess:
+            self._removeHooks()
+            self._playerProcess = process
+            if process:
+                for first, last, pid in (
+                        (winapi.EVENT_OBJECT_DESTROY, winapi.EVENT_OBJECT_LOCATIONCHANGE, winapi.windowProcess(found) if found else process),
+                        (winapi.EVENT_SYSTEM_FOREGROUND, winapi.EVENT_SYSTEM_FOREGROUND, 0),
+                        (winapi.EVENT_SYSTEM_MINIMIZESTART, winapi.EVENT_SYSTEM_MINIMIZEEND, 0)):
+                    self._hooks.append(winapi.WinEventHook(self._playerEvent, first, last, pid))
+        if found != self.playerWindow or processes != self.playerProcesses:
+            self.playerWindow, self.playerProcesses = found, processes
+            self.attachmentChanged.emit()
+        return bool(found)
+
+    def _playerEvent(self, event, hwnd, idObject):
+        if event == winapi.EVENT_SYSTEM_FOREGROUND:
+            self._show()
+        elif idObject == 0 and hwnd == self.playerWindow:
+            if event == winapi.EVENT_OBJECT_DESTROY:
+                self.playerWindow = None
+                self._lastSearch = 0
+            self._show()
+        elif idObject == 0 and event == winapi.EVENT_OBJECT_SHOW:
+            self._lastSearch = 0  # Perhaps a window for the video
+
+    def _removeHooks(self):
+        for hook in self._hooks:
+            hook.remove()
+        self._hooks = []
+
+    # Showing
+
+    def _show(self):
+        now = time.monotonic()
+        self._fadeTimer.stop()
+        opacity = self.visibility.opacity(now)
+        rect = winapi.clientRect(self.playerWindow) if self.playerWindow and winapi.isShown(self.playerWindow) else None
+        if opacity == 0.0 or not rect or rect[2] < SMALLEST_PLAYER[0] or rect[3] < SMALLEST_PLAYER[1]:
+            for surface in self.surfaces:
+                if surface.isVisible():
+                    surface.hide()
+        else:
+            self._updateStatus(now)
+            self._updateChat()
+            self._place(rect, opacity, self.visibility.isStayingWhile("typing"))
+        change = self.visibility.nextChange(now)
+        if change is not None:
+            self._fadeTimer.start(int(change * 1000) + 1)
+
+    def _updateStatus(self, now):
+        session = self.session
+        if self._message and now > self._message[1]:
+            self._message = None
+        people = []
+        for person in session.participants():
+            if person.isSelf:
+                offset, level = getMessage("room-you"), theme.TEXT_ON_VIDEO
+            else:
+                offset, level = logic.formatOffset(person.offset), theme.OVERLAY_LEVELS[logic.offsetLevel(person.offset)]
+            people.append((
+                person.name, offset, level, "\u2713 " if person.ready and person.file else ""))
+        roomOffset = None
+        if session.isConnected() and not session.supports("userPositions"):
+            roomOffset = session.client.getOffsetFromRoom()
+        message = getMessage("room-countdown").format(session.countdown) if session.countdown is not None \
+            else self._message[0] if self._message else ""
+        shown = (session.client.getRoom(), session.isConnected(), session.connectionText(), people, message, logic.formatOffset(roomOffset))
+        if shown == self._shownStatus:
+            return
+        self._shownStatus = shown
+        self.title.setText(coloured(session.client.getRoom(), theme.TEXT_ON_VIDEO, bold=True))
+        self.connection.setText(coloured(
+            ("\u25cf " if session.isConnected() else "\u25cb ") + session.connectionText(),
+            theme.OVERLAY_LEVELS[logic.IN_SYNC if session.isConnected() else logic.CLOSE]))
+        rows = [
+            "<tr><td>{}</td><td width=\"70\" align=\"right\">{}</td></tr>".format(
+                coloured(ready + self._shorten(name), logic.usernameColour(name, True)), coloured(offset, colour, bold=True))
+            for name, offset, colour, ready in people[:MAX_PEOPLE]]
+        if roomOffset is not None:
+            rows.append("<tr><td colspan=\"2\">{}</td></tr>".format(coloured(
+                getMessage("room-offset-room").format(logic.formatOffset(roomOffset)),
+                theme.OVERLAY_LEVELS[logic.offsetLevel(roomOffset)])))
+        if len(people) > MAX_PEOPLE:
+            rows.append("<tr><td colspan=\"2\">{}</td></tr>".format(coloured("+{}".format(len(people) - MAX_PEOPLE), "#bdbdbd")))
+        self.people.setText("<table width=\"100%\">{}</table>".format("".join(rows)))
+        self.people.setVisible(session.isConnected())
+        self.message.setText(coloured(message, theme.TEXT_ON_VIDEO))
+        self.message.setVisible(bool(message))
+
+    @staticmethod
+    def _shorten(name, length=22):
+        return name if len(name) <= length else name[:length - 1] + "\u2026"
+
+    def _updateChat(self):
+        oldest = time.time() - CHAT_AGE
+        entries = [entry for entry in list(self.session.history())[-CHAT_LINES:] if time.mktime(entry.time) >= oldest]
+        if entries == self._shownChat:
+            return
+        self._shownChat = entries
+        self.lines.setText("<br>".join(
+            coloured(entry.username, logic.usernameColour(entry.username, True), bold=True) + " " +
+            coloured(entry.text, theme.TEXT_ON_VIDEO) if entry.kind is None else
+            "<i>{}</i>".format(coloured(entry.text, "#d0d0d0")) for entry in entries))
+
+    def _place(self, rect, opacity, typing):
+        x, y, width, height = rect
+        above = below = None
+        for surface, shown in (
+                (self.status, True), (self.actions, self.session.needsReconnecting()),
+                (self.entry, typing), (self.chat, bool(self._shownChat))):
+            if not shown:
+                if surface.isVisible():
+                    surface.hide()
+                continue
+            scale = surface.devicePixelRatioF()
+            margin = int(MARGIN * scale)
+            surfaceWidth, surfaceHeight = (int(size * scale + 0.99) for size in surface.sizeFor(
+                min(surface.preferredWidth, int((width - 2 * margin) / scale))))
+            if surface in (self.status, self.actions):
+                left = x + width - surfaceWidth - margin
+                top = (y + margin) if above is None else above
+                above = top + surfaceHeight + margin // 3
+            else:
+                left = x + margin
+                # Above the controls most players show at the bottom
+                bottom = (y + height - margin * 4) if below is None else below
+                top = bottom - surfaceHeight
+                below = top - margin // 3
+            if surface.windowOpacity() != opacity:
+                surface.setWindowOpacity(opacity)
+            hwnd = int(surface.winId())
+            if not surface.isVisible():
+                surface.show()
+            winapi.placeAbove(hwnd, self.playerWindow, left, top, surfaceWidth, surfaceHeight, self._handles)
+
+    def stop(self):
+        self._fadeTimer.stop()
+        self._removeHooks()
+        QtWidgets.QApplication.instance().focusWindowChanged.disconnect(self._focusChanged)
+        self.visibility.setEnabled(False, 0)
+        for surface in self.surfaces:
+            surface.close()
+            surface.deleteLater()

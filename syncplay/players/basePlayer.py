@@ -2,6 +2,39 @@ from syncplay import constants
 
 
 class BasePlayer(object):
+    volumeSupported = False  # If True then setVolume, getVolume and refreshVolume have to be implemented
+
+    '''
+    Used to find the window of the player. Return None if not known
+    @return: process id
+    '''
+    def getProcessId(self):
+        return None
+
+    '''
+    Only needed if the player reports its window handle itself
+    @return: window handle, or None if not known
+    '''
+    def getWindowHandle(self):
+        return None
+
+    '''
+    @type value: int (percentage)
+    '''
+    def setVolume(self, value):
+        raise NotImplementedError()
+
+    '''
+    @return: last known volume as a percentage, or None if not known
+    '''
+    def getVolume(self):
+        raise NotImplementedError()
+
+    '''
+    Ask the player for its volume, without waiting for the answer
+    '''
+    def refreshVolume(self):
+        raise NotImplementedError()
 
     '''
     This method is supposed to

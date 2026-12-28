@@ -296,11 +296,12 @@ class MainWindow(QtWidgets.QMainWindow):
             itemQPainter.restore()
 
     class PlaylistGroupBox(QtWidgets.QGroupBox):
+        selfWindow = None
 
         def dragEnterEvent(self, event):
             data = event.mimeData()
             urls = data.urls()
-            window = self.parent().parent().parent().parent().parent()
+            window = self.selfWindow
             if urls and urls[0].scheme() == 'file':
                 event.acceptProposedAction()
                 window.setPlaylistInsertPosition(window.playlist.count())
@@ -308,11 +309,11 @@ class MainWindow(QtWidgets.QMainWindow):
                 super(MainWindow.PlaylistGroupBox, self).dragEnterEvent(event)
 
         def dragLeaveEvent(self, event):
-            window = self.parent().parent().parent().parent().parent()
+            window = self.selfWindow
             window.setPlaylistInsertPosition(None)
 
         def dropEvent(self, event):
-            window = self.parent().parent().parent().parent().parent()
+            window = self.selfWindow
             if not window.playlist.isEnabled():
                 return
             window.setPlaylistInsertPosition(None)
@@ -473,7 +474,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.selfWindow = window
 
         def dragLeaveEvent(self, event):
-            window = self.parent().parent().parent().parent().parent().parent()
+            window = self.selfWindow
             window.setPlaylistInsertPosition(None)
 
         def forceUpdate(self):
@@ -514,7 +515,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if urls and urls[0].scheme() == 'file':
                 event.acceptProposedAction()
                 indexRow = self.indexAt(event.pos()).row()
-                window = self.parent().parent().parent().parent().parent().parent()
+                window = self.selfWindow
                 if indexRow == -1 or not window.clearedPlaylistNote:
                     indexRow = window.playlist.count()
                 window.setPlaylistInsertPosition(indexRow)
@@ -522,7 +523,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 super(MainWindow.PlaylistWidget, self).dragMoveEvent(event)
 
         def dropEvent(self, event):
-            window = self.parent().parent().parent().parent().parent().parent()
+            window = self.selfWindow
             if not window.playlist.isEnabled():
                 return
             window.setPlaylistInsertPosition(None)
@@ -1785,6 +1786,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.addPlaybackLayout(window)
 
         window.playlistGroup = self.PlaylistGroupBox(getMessage("sharedplaylistenabled-label"))
+        window.playlistGroup.selfWindow = window
         window.playlistGroup.setCheckable(True)
         window.playlistGroup.toggled.connect(self.changePlaylistEnabledState)
         window.playlistLayout = QtWidgets.QHBoxLayout()

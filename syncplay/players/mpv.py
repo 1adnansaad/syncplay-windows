@@ -128,6 +128,12 @@ class MpvPlayer(BasePlayer):
         if constants and any(errormsg in line for errormsg in constants.MPV_ERROR_MESSAGES_TO_REPEAT):
             self._client.ui.showErrorMessage(line)
 
+    def getProcessId(self):
+        try:
+            return self._listener.mpvpipe.mpv_process.process.pid
+        except AttributeError:  # Not started, or not by Syncplay
+            return None
+
     def displayMessage(self, message, duration=(constants.OSD_DURATION * 1000), OSDType=constants.OSD_NOTIFICATION,
                        mood=constants.MESSAGE_NEUTRAL):
         if not self._client._config["chatOutputEnabled"]:

@@ -406,6 +406,12 @@ def meetsMinVersion(version, minVersion):
     return versiontotuple(version) >= versiontotuple(minVersion)
 
 
+def isSamePath(path1, path2):
+    if not path1 or not path2:
+        return False
+    return os.path.normcase(os.path.normpath(path1)) == os.path.normcase(os.path.normpath(path2))
+
+
 def isURL(path):
     if path is None:
         return False
