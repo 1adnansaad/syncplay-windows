@@ -52,7 +52,7 @@ class RoomSettings(QtWidgets.QDialog):
             self.checkboxes[option] = QtWidgets.QCheckBox(getMessage(text))
             self.checkboxes[option].setChecked(bool(config[option]))
         self.times = {}
-        for option in ("overlayHoldTime", "overlayFadeTime"):
+        for option in ("overlayHoldTime", "overlayFadeSeconds"):
             box = QtWidgets.QDoubleSpinBox()
             box.setRange(0, 60)
             box.setDecimals(1)
@@ -74,7 +74,7 @@ class RoomSettings(QtWidgets.QDialog):
         layout.addWidget(self.checkboxes["overlayEnabled"])
         form = QtWidgets.QFormLayout()
         form.addRow(getMessage("room-settings-hold"), self.times["overlayHoldTime"])
-        form.addRow(getMessage("room-settings-fade"), self.times["overlayFadeTime"])
+        form.addRow(getMessage("room-settings-fade"), self.times["overlayFadeSeconds"])
         layout.addLayout(form)
         self._heading(layout, "room-settings-recovery")
         layout.addWidget(self.checkboxes["pauseOnDisconnect"])

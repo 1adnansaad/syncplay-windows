@@ -98,7 +98,7 @@ def readyButtonState(connected, supported, hasFile, isReady):
 class OverlayVisibility(object):
     """How visible the overlay is: held after an event, then faded until entirely gone.
 
-    Being paused, typing, needing to reconnect, an open menu and the list of shortcuts each keep it visible. Being disabled beats everything.
+    Being paused, typing, needing to reconnect and an open menu each keep it visible. Being disabled beats everything.
     """
     def __init__(self, enabled=True, hold=constants.OVERLAY_HOLD_TIME, fade=constants.OVERLAY_FADE_TIME):
         self.enabled = enabled

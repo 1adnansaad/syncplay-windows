@@ -136,7 +136,7 @@ LOCAL_CATCH_UP_TIMEOUT = 5.0  # Secs - how long the player gets to seek to the r
 
 # Overlay on top of the player (both can be changed by the user)
 OVERLAY_HOLD_TIME = 3.0  # Secs - fully visible after the last event
-OVERLAY_FADE_TIME = 2.0  # Secs - then fades to nothing over this long
+OVERLAY_FADE_TIME = 0.4  # Secs - then fades to nothing over this long
 
 # Kinds of messages which belong next to the chat, as opposed to in a log
 NOTICE_JOIN = "join"

@@ -724,8 +724,6 @@ en = {
     "room-file-unknown": "Match unknown",
     "room-offset-tooltip": "Playback position compared to yours: + is ahead of you, - is behind you",
     "room-offset-unavailable": "Position not available",
-    "room-offset-room": "You vs room: {}",  # Offset
-    "room-offset-no-server-support": "This server does not share the positions of individual users.",
     "room-ready-select-media": "Select media",
     "room-ready": "Ready",
     "room-ready-cancel": "Cancel ready",

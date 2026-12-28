@@ -61,7 +61,7 @@ class ConfigurationGetter(object):
             "sharePlaybackPosition": True,
             "overlayEnabled": True,
             "overlayHoldTime": constants.OVERLAY_HOLD_TIME,
-            "overlayFadeTime": constants.OVERLAY_FADE_TIME,
+            "overlayFadeSeconds": constants.OVERLAY_FADE_TIME,  # Was overlayFadeTime, saved everywhere with a too slow default
             "hotkeysEnabled": True,
             "hotkeysEverywhere": False,
             "hotkeys": {},
@@ -213,7 +213,7 @@ class ConfigurationGetter(object):
             "alertTimeout",
             "chatTimeout",
             "overlayHoldTime",
-            "overlayFadeTime"
+            "overlayFadeSeconds"
         ]
 
         self._hexadecimal = [
@@ -242,7 +242,7 @@ class ConfigurationGetter(object):
                 "onlySwitchToTrustedDomains", "trustedDomains", "publicServers"],
             "gui": [
                 "autosaveJoinsToList",
-                "overlayEnabled", "overlayHoldTime", "overlayFadeTime",
+                "overlayEnabled", "overlayHoldTime", "overlayFadeSeconds",
                 "hotkeysEnabled", "hotkeysEverywhere", "hotkeys",
                 "showOSD", "showOSDWarnings", "showSlowdownOSD",
                 "showDifferentRoomOSD", "showSameRoomOSD",

@@ -107,12 +107,10 @@ class LobbyPanel(QtWidgets.QWidget):
         self.session = session
         self._shown = None
         self.readyCount = theme.label(style="subtle")
-        self.roomOffset = theme.label(style="subtle")
         heading = QtWidgets.QHBoxLayout()
         heading.addWidget(theme.label(getMessage("room-people"), "heading"))
         heading.addWidget(self.readyCount)
         heading.addStretch(1)
-        heading.addWidget(self.roomOffset)
         self.people = QtWidgets.QListWidget()
         self.people.setItemDelegate(PersonDelegate(self.people))
         self.people.setAccessibleName(getMessage("room-people"))
@@ -160,11 +158,10 @@ class LobbyPanel(QtWidgets.QWidget):
         people = self.session.participants()
         connected = self.session.isConnected()
         state = self.session.readyState()
-        roomOffset = self.session.client.getOffsetFromRoom() if self.session.client else None
         shown = (
             [person._replace(offset=logic.formatOffset(person.offset)) for person in people],
             [logic.offsetLevel(person.offset) for person in people],
-            connected, state, self.session.countdown, logic.formatOffset(roomOffset), self.session.supports("userPositions"))
+            connected, state, self.session.countdown)
         if shown == self._shown:
             return
         self._shown = shown
@@ -173,10 +170,6 @@ class LobbyPanel(QtWidgets.QWidget):
         self.readyCount.setText(
             getMessage("room-ready-count").format(sum(bool(person.ready) for person in withFile), len(people))
             if connected and self.session.supports("readiness") else "")
-        # Without support by the server, this is the only position which can be compared
-        self.roomOffset.setText(getMessage("room-offset-room").format(logic.formatOffset(roomOffset)))
-        self.roomOffset.setVisible(connected and not self.session.supports("userPositions") and roomOffset is not None)
-        self.roomOffset.setToolTip(getMessage("room-offset-no-server-support"))
         self.countdownRow.setVisible(self.session.countdown is not None)
         self.countdown.setText(getMessage("room-countdown").format(self.session.countdown))
         self._showReadyButton(state)
@@ -210,5 +203,4 @@ class LobbyPanel(QtWidgets.QWidget):
                     person.file["name"], utils.formatTime(person.file["duration"] or 0), utils.formatSize(person.file["size"])))
             item.setData(Qt.AccessibleTextRole, ", ".join(text for text in description if text))
             item.setToolTip("\n".join([text for text in description if text] + (
-                [] if person.isSelf else [getMessage("room-offset-tooltip" if person.offset is not None else (
-                    "room-offset-unavailable" if self.session.supports("userPositions") else "room-offset-no-server-support"))])))
+                [] if person.isSelf else [getMessage("room-offset-tooltip" if person.offset is not None else "room-offset-unavailable")])))

@@ -629,12 +629,6 @@ class SyncplayClient(object):
             return None
         return position - self.getPlayerPosition()
 
-    def getOffsetFromRoom(self):
-        """Seconds this player is ahead of (or, if negative, behind) the shared room position."""
-        if not self.isLoggedIn() or not self._lastGlobalUpdate or not self.hasCurrentPlayerPosition():
-            return None
-        return self.getPlayerPosition() - self.getGlobalPosition()
-
     def prepareToChangeToNewPlaylistItemAndRewind(self):
         self.ui.showDebugMessage("Preparing to change to new playlist index and rewind...")
         self.fileOpenBeforeChangingPlaylistIndex = self.userlist.currentUser.file["path"] if self.userlist.currentUser.file else None
@@ -847,6 +841,9 @@ class SyncplayClient(object):
         madeChangeOnPlayer = False
         if not paused:
             position += messageAge
+        if not self.serverFeatures.get("userPositions"):
+            self.userPositions.estimate(
+                [user.username for user in self.userlist.getOthersInRoom() if user.file], position, paused, doSeek, setBy)
         if self._pendingRestorePosition is not None and not (
             self._isForgottenRoom(position, paused, setBy) or setBy == self.getUsername()
         ):
@@ -2096,6 +2093,9 @@ class SyncplayUserlist(object):
                     if user.canControl():
                         return False
         return True
+
+    def getOthersInRoom(self):
+        return [user for user in self._users.values() if user.room == self.currentUser.room]
 
     def areYouAloneInRoom(self):
         if self._client.recentlyConnected():

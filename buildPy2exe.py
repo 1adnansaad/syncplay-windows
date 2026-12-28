@@ -743,6 +743,30 @@ else:
     qt_plugins = ['platforms\\qwindows.dll', 'styles\\qwindowsvistastyle.dll']
 
 
+# Without this, Windows tells the program that it runs on Windows 8, and it does without the glass of Windows 11
+MANIFEST = b'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{35138b9a-5d96-4fbd-8e2d-a2440225f93a}"/>
+      <supportedOS Id="{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}"/>
+      <supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}"/>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+                        processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+</assembly>'''
+CLIENT = {
+    "script": "syncplayClient.py",
+    "icon_resources": [(1, "syncplay\\resources\\icon.ico")],
+    "other_resources": [(24, 1, MANIFEST)],  # 24 is RT_MANIFEST
+}
+
 common_info = dict(
     name='Syncplay',
     version=syncplay.version,
@@ -753,12 +777,8 @@ common_info = dict(
 
 info = dict(
     common_info,
-    windows=[{
-        "script": "syncplayClient.py",
-        "icon_resources": [(1, "syncplay\\resources\\icon.ico")],
-        'dest_base': "Syncplay"},
-    ],
-    console=['syncplayServer.py', {"script":"syncplayClient.py", "icon_resources":[(1, "syncplay\\resources\\icon.ico")], 'dest_base': "SyncplayConsole"}],
+    windows=[dict(CLIENT, dest_base="Syncplay")],
+    console=['syncplayServer.py', dict(CLIENT, dest_base="SyncplayConsole")],
 
     options={
         'py2exe': {

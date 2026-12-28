@@ -29,8 +29,8 @@ twelve seconds ahead. Green is up to 1 second, amber up to 5, red above that. A 
 
 Status is shown at the top right of the screen the player is on, and chat at the bottom left. It keeps the same place
 whatever the size of the player, and is covered by whatever covers the player. The status lists the other people and their
-time difference. A hint at the top left shows the key which lists the shortcuts. The overlay stays while paused, typing,
-reconnecting or listing the shortcuts; otherwise it is shown for 3 seconds and fades over 2. When paused in fullscreen the chat box is always there:
+time difference. A hint at the top left shows the key which lists the shortcuts. The overlay stays while paused, typing
+or reconnecting; otherwise it is shown for 3 seconds (10 with the list, which closes with it) and then fades. When paused in fullscreen the chat box is always there:
 click it or press Alt+C to write. Mouse clicks go through to the player, except on the status, where people have a menu.
 
 The panels use the acrylic glass of Windows 11 (22H2 or later). Elsewhere they are plain dark.
@@ -59,10 +59,14 @@ position instead of at the beginning. You have to press Ready again unless the r
 
 ## Servers
 
-Individual time differences need a server with the `userPositions` feature, which is part of `syncplayServer.py` in this
-version. Restart the server with it to upgrade; there is nothing to configure. With older servers, including public ones
-until they are upgraded, everything else works, people are shown with a dash, and *You vs room* in the window compares you with the room.
-Older clients can use upgraded servers and are shown with a dash.
+Exact time differences need a server with the `userPositions` feature, which is part of `syncplayServer.py` in this
+version. Restart the server with it to upgrade; there is nothing to configure. Older clients can use upgraded servers and are
+shown with a dash.
+
+With other servers, including the public ones, time differences are worked out on your PC from the state of the room, which
+every server sends once a second anyway. No additional requests are made. The state names whoever is furthest behind, so that
+time difference is exact. For the others it is an estimate: where they last were, assuming they kept playing. A dash means
+that nothing is known about somebody yet.
 
 The extension: both sides list `userPositions` in the features of `Hello`. The client adds
 `"userPosition": {"position": seconds, "paused": bool}` to the `State` messages it sends anyway. The server adds

@@ -399,7 +399,7 @@ class RoomWindow(MainWindow):
         for option, value in changes.items():
             ConfigurationGetter().setConfigOption(option, value)
             self.config[option] = value
-        self.overlay.configure(self.config["overlayEnabled"], self.config["overlayHoldTime"], self.config["overlayFadeTime"])
+        self.overlay.configure(self.config["overlayEnabled"], self.config["overlayHoldTime"], self.config["overlayFadeSeconds"])
         self._configureHotkeys()
 
     def _configureHotkeys(self):

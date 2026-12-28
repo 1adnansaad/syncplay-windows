@@ -3,6 +3,8 @@
 A sample is {"position": seconds, "paused": bool}. The server relays samples to
 clients in the same room with an added "age" in seconds, so no peer ever has to
 trust another machine's clock. Time is measured with time.monotonic().
+
+With other servers the positions are worked out from the state of the room, see estimate().
 """
 import math
 import time
@@ -57,6 +59,20 @@ class UserPositions(object):
                 continue
             self._samples[username] = PositionSample(
                 sample["position"], sample["paused"], now - age - max(0, messageAge))
+
+    def estimate(self, usernames, position, paused, seeked, setBy):
+        """For servers without this feature, from the state of the room they send every second anyway.
+
+        That is the position of whoever is furthest behind, named by setBy. Everybody goes to it when somebody seeks
+        or pauses. In between all play at the same speed, so the others are where they were last known to be.
+        """
+        now = self._clock()
+        positions = {name: self.getPosition(name) for name in usernames}
+        for name in positions:
+            isKnown = positions[name] is not None and position <= positions[name] <= position + constants.DEFAULT_REWIND_THRESHOLD
+            if paused or seeked or name == setBy or (positions[name] is not None and not isKnown):
+                positions[name] = position  # Their client does not let them get further ahead, and nobody is further behind
+        self._samples = {name: PositionSample(value, paused, now) for name, value in positions.items() if value is not None}
 
     def clear(self):
         self._samples = {}

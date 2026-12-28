@@ -120,8 +120,7 @@ class RoomSession(QtCore.QObject):
             action.setEnabled(person.offset is not None and self.canControl())
         add("room-sync-to", False)
         add("room-sync-to-and-play", True)
-        reason = "room-operators-only" if not self.canControl() else None if person.offset is not None else \
-            "room-offset-unavailable" if self.supports("userPositions") or not self.isConnected() else "room-offset-no-server-support"
+        reason = "room-operators-only" if not self.canControl() else None if person.offset is not None else "room-offset-unavailable"
         if reason:
             menu.addAction(getMessage(reason)).setEnabled(False)
 

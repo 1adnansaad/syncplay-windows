@@ -21,7 +21,8 @@ CHAT_WIDTH = 420
 MAX_PEOPLE = 8
 CHAT_LINES = 5
 CHAT_AGE = 60  # Seconds for which messages are repeated when the overlay comes back
-ACRYLIC_TINT = 50  # Of 255. With less, text cannot be read on a white scene
+SHORTCUTS_EXTRA_TIME = 7  # Secs - to read the list, before it fades with the rest of the overlay
+ACRYLIC_TINT = 10  # Of 255, so that the colours of the film come through
 SEARCH_INTERVAL = 1.0
 
 
@@ -88,6 +89,11 @@ class Surface(QtWidgets.QWidget):
         font = label.font()
         font.setBold(bold)
         label.setFont(font)
+        shadow = QtWidgets.QGraphicsDropShadowEffect(label)  # To be readable on a bright scene
+        shadow.setBlurRadius(6)
+        shadow.setOffset(0, 0)
+        shadow.setColor(QtGui.QColor(0, 0, 0))
+        label.setGraphicsEffect(shadow)
         self.column.addWidget(label)
         return label
 
@@ -141,7 +147,7 @@ class Overlay(QtCore.QObject):
         super(Overlay, self).__init__()
         self.session = session
         self.visibility = logic.OverlayVisibility(
-            config["overlayEnabled"], config["overlayHoldTime"], config["overlayFadeTime"])
+            config["overlayEnabled"], config["overlayHoldTime"], config["overlayFadeSeconds"])
         self.playerWindow = None
         self.playerProcesses = set()
         self._playerProcess = None
@@ -177,6 +183,7 @@ class Overlay(QtCore.QObject):
         self.shortcutList = self.shortcuts.text()
         self.shortcutList.setWordWrap(False)  # As wide as it needs to be
         self._shortcuts = {}
+        self._listsShortcuts = False
         self.surfaces = (self.status, self.actions, self.chat, self.entry, self.shortcuts)
         self._handles = tuple(int(surface.winId()) for surface in self.surfaces)
 
@@ -206,18 +213,19 @@ class Overlay(QtCore.QObject):
         """Action to hotkey, only those which work."""
         self._shortcuts = shortcuts
         if "toggleShortcuts" not in shortcuts:  # Nothing left to close the list with
-            self.visibility.stayWhile("shortcuts", False, time.monotonic())
+            self._listsShortcuts = False
         self._updateShortcuts()
         self._show()
 
     def toggleShortcuts(self):
         if self.visibility.enabled:
-            self.visibility.stayWhile("shortcuts", not self.visibility.isStayingWhile("shortcuts"), time.monotonic())
+            self._listsShortcuts = not self._listsShortcuts
+            self.visibility.reveal(time.monotonic() + (SHORTCUTS_EXTRA_TIME if self._listsShortcuts else 0))
             self._updateShortcuts()
             self._show()
 
     def _updateShortcuts(self):
-        isOpen = self.visibility.isStayingWhile("shortcuts")
+        isOpen = self._listsShortcuts
         rows = [(self._shortcuts.get("toggleShortcuts", ""), getMessage("room-shortcuts-hide" if isOpen else "room-shortcuts-show"))]
         if isOpen:
             rows += [(keys, getMessage("room-hotkey-" + action)) for action, keys in self._shortcuts.items() if action != "toggleShortcuts"]
@@ -401,6 +409,9 @@ class Overlay(QtCore.QObject):
         self._fadeTimer.stop()
         opacity = self.visibility.opacity(now)
         screen = winapi.monitorRect(self.playerWindow) if self.playerWindow and winapi.isShown(self.playerWindow) else None
+        if opacity == 0.0 and self._listsShortcuts:
+            self._listsShortcuts = False
+            self._updateShortcuts()
         if opacity == 0.0 or not screen:
             for surface in self.surfaces:
                 if surface.isVisible():

@@ -631,18 +631,39 @@ class PositionTest(RoomTestCase):
 class OldPeerTest(RoomTestCase):
     def test_new_client_on_old_server(self):
         getFeatures = syncplay.server.SyncFactory.getFeatures
+        wantsUserPositions = syncplay.server.Watcher.wantsUserPositions
         try:
             syncplay.server.SyncFactory.getFeatures = lambda self: {
                 k: v for k, v in getFeatures(self).items() if k != "userPositions"}
+            syncplay.server.Watcher.wantsUserPositions = lambda self: False
             a, b = self.join("a", "b")
             for x in (a, b):
                 x.open("one.mkv")
             self.startPlaying(a, b)
             self.assertFalse([m for m in a.sent if "userPosition" in m.get("State", {})])
-            self.assertIsNone(a.client.getOffsetOfUser("b"))
-            self.assertAlmostEqual(0, b.client.getOffsetFromRoom(), delta=0.5)
+            # Worked out from what such a server sends anyway
+            self.assertAlmostEqual(0, a.client.getOffsetOfUser("b"), delta=0.5)
+            for c in (a, b):
+                c.client._config.update(rewindOnDesync=False, slowOnDesync=False)
+            b.player._set(b.player.now() - 3.0, False)
+            b.client._playerPosition -= 3.0
+            advance(8)
+            self.assertAlmostEqual(-3, a.client.getOffsetOfUser("b"), delta=0.5)
+            self.assertAlmostEqual(3, b.client.getOffsetOfUser("a"), delta=0.5)
+            a.client.syncToUser("b")
+            advance(3)
+            self.assertAlmostEqual(0, a.player.now() - b.player.now(), delta=0.5)
+            self.assertAlmostEqual(0, b.client.getOffsetOfUser("a"), delta=0.5)
+            b.player.userSeek(1000)
+            advance(3)
+            a.player.userSetPaused(True)
+            advance(3)
+            self.assertAlmostEqual(1003, a.player.now(), delta=1)
+            for x, other in ((a, "b"), (b, "a")):
+                self.assertAlmostEqual(0, x.client.getOffsetOfUser(other), delta=0.5)
         finally:
             syncplay.server.SyncFactory.getFeatures = getFeatures
+            syncplay.server.Watcher.wantsUserPositions = wantsUserPositions
 
     def test_old_client_on_new_server(self):
         getFeatures = syncplay.client.SyncplayClient.getFeatures
